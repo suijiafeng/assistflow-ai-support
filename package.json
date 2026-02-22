@@ -12,10 +12,10 @@
     "dev": "node --watch server/index.js",
     "test": "node --test test/*.test.js",
     "smoke": "node scripts/smoke-test.js",
-    "install:all": "npm install && npm install --prefix apps/widget",
-    "build:apps": "npm run build --prefix apps/widget",
+    "install:all": "npm install && npm install --prefix apps/widget && npm install --prefix apps/workstation",
+    "build:apps": "npm run build --prefix apps/widget && npm run build --prefix apps/workstation",
     "start:all": "npm run build:apps && node server/index.js",
-    "dev:all": "concurrently -n server,widget -c green,magenta \"node --watch server/index.js\" \"npm run dev --prefix apps/widget\""
+    "dev:all": "concurrently -n server,widget,workstation -c green,magenta,cyan \"node --watch server/index.js\" \"npm run dev --prefix apps/widget\" \"npm run dev --prefix apps/workstation\""
   },
   "dependencies": {
     "cors": "^2.8.5",
