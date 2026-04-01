@@ -207,7 +207,7 @@ docker run -d --name assistflow -p 3001:3001 \
 | `deepseek` | DeepSeek | `https://api.deepseek.com` | `deepseek-chat` |
 | `anthropic` | Anthropic (Claude) | `https://api.anthropic.com/v1` | `claude-sonnet-4-5` |
 | `gemini` | Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai/` | `gemini-2.5-flash` |
-| `zhipu` | 智谱 AI | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.5` |
+| `zhipu` | 智谱 AI | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费档） |
 | `moonshot` | Moonshot (Kimi) | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` |
 | `qwen` | 通义千问 | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
 | `openrouter` | OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o` |
