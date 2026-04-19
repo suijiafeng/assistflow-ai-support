@@ -35,7 +35,7 @@ export default `
 @keyframes afw-fade { from { opacity: 0; } to { opacity: 1; } }
 /* 面板：桌面端为右下角浮窗（无遮罩，宿主页面保持可用；移动端全屏见 .afw.mobile 覆盖） */
 .panel { position: fixed; inset: auto 20px 24px auto; margin: 0;
-  width: min(480px, calc(100vw - 40px)); height: min(720px, calc(100vh - 100px));
+  width: min(480px, calc(100vw - 40px)); height: min(600px, calc(100dvh - 120px));
   background: #fff; border: 1px solid #e2e8f0; border-radius: 12px;
   box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 12px 28px rgba(0,0,0,.1);
   display: flex; flex-direction: column; overflow: hidden; z-index: 2147483002;
@@ -161,6 +161,8 @@ textarea { box-sizing: border-box; width: 100%; min-height: 56px; max-height: 12
   width: 30px; height: 30px; padding: 0; border-radius: 8px; transition: background .15s;
   display: flex; align-items: center; justify-content: center; }
 .tool:hover, .tool.active { background: var(--afw-brand-soft); color: var(--afw-brand); }
+.tool.handoff-tool { flex: none; width: auto; padding: 4px 6px; font-size: 12px; color: var(--afw-brand); }
+.tool.handoff-tool:disabled { opacity: .55; cursor: not-allowed; }
 .key-hint { margin-left: 4px; color: #94a3b8; font-size: 12px; white-space: nowrap; }
 .cooldown-bar { margin: 0 10px 8px; padding: 8px 12px; font-size: 14px; line-height: 1.4;
   color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; }
@@ -170,7 +172,7 @@ textarea { box-sizing: border-box; width: 100%; min-height: 56px; max-height: 12
 .quick-chips { margin: 4px 2px 0; }
 .quick-chips-label { display: block; font-size: 12px; color: #989a9e; margin: 0 2px 6px; }
 .quick-chips-row { display: flex; flex-wrap: wrap; gap: 6px; }
-.quick-chip { border: 1px solid transparent; background: var(--afw-brand-soft); color: var(--afw-brand); border-radius: 6px; }
+.quick-chip { border: 1px solid transparent; background: var(--afw-brand-soft); color: var(--afw-brand); border-radius: 6px;
   padding: 6px 12px; font-size: 13px; cursor: pointer; font-family: inherit; transition: filter .12s; }
 .quick-chip:hover { filter: brightness(.96); }
 .previews { display: flex; gap: 8px; padding: 8px 10px 0; flex-wrap: wrap; }
@@ -208,7 +210,8 @@ textarea { box-sizing: border-box; width: 100%; min-height: 56px; max-height: 12
 .afw.mobile .col { max-width: 82%; }
 .afw.mobile .emoji-pop { bottom: 96px; }
 .afw.mobile .key-hint { display: none; }
-.afw.mobile .tool { width: 36px; height: 36px; }
+.afw.mobile .tool { height: 36px; }
+.afw.mobile .tool:not(.handoff-tool) { width: 36px; }
 .afw.mobile .quick-pop { left: 0; right: 0; max-width: 100%; border-radius: 12px 12px 0 0; bottom: 100px; }
 .agent-card { margin-top: 8px; padding: 10px 12px; border: 1px solid var(--afw-brand); border-radius: 10px; background: var(--afw-brand-soft); color: #1a1d21; }
 .agent-card-title { font-weight: 600; margin-bottom: 4px; }
