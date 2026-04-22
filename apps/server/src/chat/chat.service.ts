@@ -57,7 +57,8 @@ export class ChatService {
   private readonly sessionLocks = new KeyedLock();
 
   runExclusive<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
-    return this.sessionLocks.run(sessionId || 'default', work);
+    const key = sessionId || 'default';
+    return this.sessionLocks.run(key, () => this.sessions.withConversation(key, work));
   }
 
   /** 在会话「当前」历史后追加，而不是在某个旧快照后追加 */
@@ -85,6 +86,32 @@ export class ChatService {
     /** 访客断开连接时取消，Agent 和模型请求都会随之中止 */
     signal?: AbortSignal
   ): Promise<ChatResponse | { error: string }> {
+    const sessionId = String(body?.sessionId || 'default');
+    const takeover = new AbortController();
+    const stop = this.sessions.watchReply(sessionId, takeover);
+    try {
+      const combined = signal ? AbortSignal.any([signal, takeover.signal]) : takeover.signal;
+      const stream = onDelta && ((text: string) => { if (!takeover.signal.aborted) onDelta(text); });
+      return await this.processMessage(body, takeover.signal, stream, clientMeta, combined);
+    } catch (error) {
+      const session = this.sessions.get(sessionId);
+      if (!takeover.signal.aborted || !session) throw error;
+      // 已经交给人工或结案。返回客服最新状态，丢弃模型的半截回复和兜底话术。
+      return {
+        sessionId, session, messages: this.sessions.getMessages(sessionId), reply: '', handledByAgent: true,
+        ai: { provider: this.ai.provider, model: this.ai.getActiveModel(), used: false, fallback: false, error: null },
+        intent: session.lastIntent, sentiment: session.sentiment, needHuman: session.needHuman,
+        reason: session.reason, inquiry: session.workflow?.inquiry ?? null, ticket: session.workflow?.ticket ?? null, sources: [],
+      };
+    } finally {
+      stop();
+    }
+  }
+
+  private async processMessage(
+    body: any, takeover: AbortSignal, onDelta?: ReplyDeltaHandler, clientMeta?: ClientMeta,
+    signal?: AbortSignal
+  ): Promise<ChatResponse> {
     const message = String(body?.message || '').trim();
     const sessionId = String(body?.sessionId || 'default');
     // 先把会话从库里回灌到内存：被 LRU 淘汰的会话否则会被当成新会话重建，
@@ -257,6 +284,7 @@ export class ChatService {
 
     if (message && !explicitHandoff) {
       const agentTurn = await this.agent.handleUtterance({ message, sessionId, tenantKey, modelId: tenantModelId, history, signal });
+      takeover.throwIfAborted();
       if (agentTurn?.handled) {
         const assistant = this.sessions.createMessage({
           role: 'assistant',
@@ -317,6 +345,7 @@ export class ChatService {
       onDelta,
       signal
     );
+    takeover.throwIfAborted();
     const reply = replyResult.text;
     const nextHistory = this.appendNow(
       sessionId,
