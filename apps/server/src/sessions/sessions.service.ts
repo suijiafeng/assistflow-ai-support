@@ -111,7 +111,7 @@ export class SessionsService implements OnModuleInit {
   }
 
   /**
-   * 人工侧静默了多久（毫秒）：从「最后一条客服消息」算起，没有客服消息则从接管时刻算起。
+   * 从本次接管或之后的最后一条客服消息算起，不计上次接待的静默时间。
    * 注意不能用 session.updatedAt——访客每发一条都会刷新它，那样永远等不到超时。
    */
   humanIdleMs(sessionId: string, now = Date.now()): number {
@@ -119,8 +119,8 @@ export class SessionsService implements OnModuleInit {
     if (!session || session.status !== 'assigned') return 0;
     const messages = this.conversations.get(sessionId) || [];
     const lastAgentAt = [...messages].reverse().find((m) => m.actor === 'agent')?.createdAt;
-    const since = lastAgentAt || session.assignedAt || session.updatedAt;
-    const sinceMs = new Date(since).getTime();
+    const sinceMs = Math.max(Date.parse(lastAgentAt || '') || 0, Date.parse(session.assignedAt || '') || 0)
+      || Date.parse(session.updatedAt);
     return Number.isFinite(sinceMs) ? Math.max(0, now - sinceMs) : 0;
   }
 
@@ -279,9 +279,16 @@ export class SessionsService implements OnModuleInit {
     return this.setSession(session);
   }
 
-  syncFromTicket(ticket: Ticket, agent: { id: string; name: string }): Session | null {
+  syncFromTicket(ticket: Ticket, agent: { id: string; name: string }, statusChanged = true): Session | null {
     const session = this.sessions.get(ticket.sessionId);
     if (!session) return null;
+    if (!statusChanged) {
+      return this.setSession({
+        ...session, ticketId: ticket.id, priority: ticket.priority,
+        workflow: session.workflow ? { ...session.workflow, ticket } : session.workflow,
+        updatedAt: new Date().toISOString(),
+      });
+    }
     const isResolved = ticket.status === 'resolved';
     const nextSession: Session = {
       ...session,

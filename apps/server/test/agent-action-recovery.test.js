@@ -38,6 +38,16 @@ test('动作内存丢失后，持久化待确认卡转为明确失败并只追�
   assert.equal(h.notifications.length, 1);
 });
 
+for (const status of ['assigned', 'closed']) {
+  test(status + ' 后不能通过历史卡片触发自动回复', async () => {
+    const h = harness();
+    h.sessions.setSession({ ...h.sessions.get('v-0001'), status });
+    await assert.rejects(h.decide(), { status: 409 });
+    assert.equal(h.sessions.getMessages('v-0001').length, 1);
+    assert.equal(h.sessions.get('v-0001').status, status);
+  });
+}
+
 test('丢失的待确认卡取消也结束等待，不误报订单已修改或已取消', async () => {
   const h = harness();
   const result = await h.decide('old-action', 'cancel');

@@ -51,6 +51,14 @@ test('开始处理绑定客服，重启后仍有归属，旧版无主会话重�
   const next = await boot(store);
   assert.equal(next.sessions.get('claim').assignedAgentId, 'a');
   assert.equal(next.sessions.get('legacy').status, 'waiting_human');
+  next.sessions.releaseToBot('claim', '访客选择自动回复');
+  const changed = await next.ticketApi.updateTicket(ticket.id, { priority: 'high' }, owner);
+  assert.equal(changed.session.status, 'bot');
+  assert.equal(changed.session.assignedAgentId, null);
+  const another = next.tickets.create({ ...ticketInput('claim'), intent: 'pricing' });
+  const resolved = await next.ticketApi.updateTicket(ticket.id, { status: 'resolved' }, owner);
+  assert.notEqual(resolved.session.status, 'closed');
+  assert.equal(resolved.session.ticketId, another.id);
 });
 
 for (const driver of ['sqlite', 'postgres']) {

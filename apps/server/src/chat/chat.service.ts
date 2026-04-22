@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { LIMITS } from '@assistflow/shared';
 import type { ChatResponse, Message, VisitorInfo, Workflow } from '@assistflow/shared';
 import { KeyedLock } from '../common/keyed-lock.js';
@@ -386,6 +386,11 @@ export class ChatService {
       return { sessionId, reply: '这条操作已经处理过了。', alreadyHandled: true,
         action: storedCard, session: this.sessions.get(sessionId)!, messages: this.sessions.getMessages(sessionId) };
     }
+    const paused = () => {
+      const status = this.sessions.get(sessionId)?.status;
+      return status === 'assigned' || status === 'closed';
+    };
+    if (paused()) throw new ConflictException({ error: 'action_unavailable', msg: 'action_unavailable' });
     // 工具开关按会话自己的租户判断，不按请求里的 siteKey
     const tenantKey = this.sessions.get(sessionId)?.tenantKey || String(body.siteKey || '').trim() || null;
     const turn = await this.agent.decide({
@@ -419,6 +424,12 @@ export class ChatService {
         ? { ...message, agentAction: { ...message.agentAction, status: turn.action.status } }
         : message
     ));
+    // 工具执行期间客服可能接管或结案。保留操作回执，不改归属或插入自动回复。
+    if (paused()) {
+      this.sessions.setConversation(sessionId, history);
+      this.sessionTicket.notify(sessionId);
+      return { sessionId, reply: '', action: turn.action, session: this.sessions.get(sessionId)!, messages: history };
+    }
     const nextHistory = this.sessions.appendMessages(
       history,
       this.sessions.createMessage({

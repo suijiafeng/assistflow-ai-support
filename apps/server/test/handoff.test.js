@@ -59,6 +59,11 @@ test('humanIdleMs 无客服消息时从接管时刻算起，且不受访客消�
   assert.ok(idleMin >= 12 && idleMin < 13, `期望约 12 分钟，实际 ${idleMin}`);
 });
 
+test('重新接管后忽略上次接待的客服消息', () => {
+  const svc = assignedSessions({ assignedMinutesAgo: 1, agentReplyMinutesAgo: 45 });
+  assert.ok(svc.humanIdleMs('s1') < 120000);
+});
+
 test('humanIdleMs 对非接管态会话返回 0', () => {
   const svc = assignedSessions({ assignedMinutesAgo: 30 });
   svc.releaseToBot('s1', '测试');

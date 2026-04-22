@@ -51,7 +51,11 @@ export class SessionTicketService {
     return this.sessions.ensureMessages(ticket.sessionId);
   }
 
-  syncTicketToSession(ticket: Ticket, agent: AuthenticatedAgent): Session | null {
-    return this.sessions.syncFromTicket(ticket, agent);
+  syncTicketToSession(ticket: Ticket, agent: AuthenticatedAgent, statusChanged = true): Session | null {
+    if (ticket.status === 'resolved') {
+      const remaining = this.tickets.all.find(t => t.sessionId === ticket.sessionId && t.status !== 'resolved');
+      if (remaining) return this.sessions.syncFromTicket(remaining, agent, false);
+    }
+    return this.sessions.syncFromTicket(ticket, agent, statusChanged);
   }
 }

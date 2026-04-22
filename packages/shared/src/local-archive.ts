@@ -1,4 +1,4 @@
-import type { AgentActionCard } from './types.js';
+import type { AgentActionCard, Message } from './types.js';
 
 /**
  * 将本机归档与服务端历史、实时推送合并。数据库保存完整会话，本机只缓存近期消息。
@@ -28,7 +28,7 @@ export type ArchivedAction = Pick<AgentActionCard, 'id' | 'title' | 'summary' | 
 
 export interface MessageArchive {
   /** 合并一批服务端消息进归档并落盘，返回「归档 ∪ 本批」的完整时间线（窗口内消息保留原始附件） */
-  merge(sessionId: string, messages: any[]): ArchivedMessage[];
+  merge(sessionId: string, messages: any[], visible?: (Message | ArchivedMessage)[]): ArchivedMessage[];
   /** 读取某会话的归档 */
   load(sessionId: string): ArchivedMessage[];
   /** 操作卡可能已移出服务端热窗口；仍按 actionId 更新本地原卡。 */
@@ -144,8 +144,8 @@ export function createMessageArchive(
       return next;
     },
 
-    merge(sessionId: string, messages: any[]): ArchivedMessage[] {
-      const incomingRaw = (Array.isArray(messages) ? messages : []).filter(
+    merge(sessionId: string, messages: any[], visible?: (Message | ArchivedMessage)[]): ArchivedMessage[] {
+      const incomingRaw = [...(visible ?? []), ...(Array.isArray(messages) ? messages : [])].filter(
         (m) => m?.id && m?.actor
       );
       // 原始服务端消息（含 attachments 等完整字段）按 id 索引：
@@ -175,7 +175,8 @@ export function createMessageArchive(
       }
       // 渲染时间线：窗口内消息返回服务端原对象（保留图片附件），
       // 仅窗口外的旧消息用归档占位（其附件本就不在本地）
-      return trimmed.map((m) => {
+      // 打开的会话保留完整历史与原图。300 条上限只约束设备上的缓存。
+      return (visible ? merged : trimmed).map((m) => {
         const raw = incomingById.get(m.id);
         if (!raw) return m;
         return m.agentAction ? { ...raw, agentAction: { ...raw.agentAction, ...m.agentAction } } : raw;

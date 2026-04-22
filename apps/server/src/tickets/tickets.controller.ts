@@ -84,12 +84,13 @@ export class TicketsController {
       throw new BadRequestException({ error: 'invalid ticket priority' });
     }
 
+    const statusChanged = nextStatus !== ticket.status;
     const updatedTicket = this.tickets.update(ticket, {
       status: nextStatus,
       priority: nextPriority,
       resolution: body?.resolution,
     });
-    const session = this.workflow.syncTicketToSession(updatedTicket, agent);
+    const session = this.workflow.syncTicketToSession(updatedTicket, agent, statusChanged);
     this.workflow.notify(updatedTicket.sessionId);
 
     return {

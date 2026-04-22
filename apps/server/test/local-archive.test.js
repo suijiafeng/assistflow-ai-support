@@ -39,6 +39,16 @@ test('每会话条数上限：超出裁掉最早的', () => {
   assert.deepEqual(merged.map((m) => m.id), ['2', '3']);
 });
 
+test('打开会话时保留历史和原图，持久化仍有条数上限', () => {
+  const archive = createMessageArchive(fakeStorage(), 'ns', { maxMessages: 2 });
+  const first = { ...msg('1', 'a'), attachments: [{ id: 'photo', dataUrl: 'test-only' }] };
+  const history = archive.merge('s1', [first, msg('2', 'b'), msg('3', 'c')], []);
+  const current = archive.merge('s1', [msg('3', 'c'), msg('4', 'd')], history);
+  assert.deepEqual(current.map(item => item.id), ['1','2','3','4']);
+  assert.deepEqual(current[0].attachments, first.attachments);
+  assert.deepEqual(archive.load('s1').map(item => item.id), ['3','4']);
+});
+
 test('LRU 会话上限：最久未活跃的会话归档被清除', () => {
   const storage = fakeStorage();
   const archive = createMessageArchive(storage, 'ns', { maxSessions: 2 });
