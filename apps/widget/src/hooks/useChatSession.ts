@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createMessageArchive, type ArchivedAction } from '@assistflow/shared';
+import { createMessageArchive, type ArchivedAction, type ArchivedMessage } from '@assistflow/shared';
 import { loadVisitorId, ensureVisitorId, isVisitorIdValid, resetVisitorId } from '../visitorId.js';
 import { mergeMessageSnapshot, newId, normalizeMessages, retryPayload, streamChat, type PendingImage, type UiMessage } from '../chatApi.js';
 import { loadVisitorToken, saveVisitorToken, visitorAuthHeaders, withVisitorQuery } from '../visitorToken.js';
@@ -59,6 +59,7 @@ export function useChatSession({
   // 会话是否处于人工接管态：接管期间 AI 让位，需要在界面上说明并给「切回 AI」的出口
   // 会话接待状态（来自服务端 session.status）：bot / waiting_human / assigned / …
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
+  const timeline = useRef<ArchivedMessage[]>([]);
   const humanAssigned = sessionStatus === 'assigned';
   // 已转人工、还没有客服认领：给访客一个「排队中」的明确反馈，客服认领（或回复）后切成接待中
   const waitingHuman = sessionStatus === 'waiting_human';
@@ -93,10 +94,10 @@ export function useChatSession({
 
   const setMessages = useCallback(
     (list: any[]) => {
-      // 「本地归档 ∪ 服务端窗口」：服务端只保留最近一段，溢出部分从本地归档补全
       const merged = sessionIdRef.current
-        ? messageArchive.merge(sessionIdRef.current, list)
+        ? messageArchive.merge(sessionIdRef.current, list, timeline.current)
         : list;
+      timeline.current = merged;
       const inflight = inflightRef.current;
       setMessagesState((current) => mergeMessageSnapshot(current, normalizeMessages(merged), inflight));
       // 访客在流式输出时往上翻看历史，回答结束后不能把他拽回底部。
@@ -127,6 +128,7 @@ export function useChatSession({
     for (const timer of failureTimers.current.values()) window.clearTimeout(timer);
     failureTimers.current.clear();
     sessionIdRef.current = sid;
+    timeline.current = [];
     setSessionId(sid);
     sessionUpdatedAtRef.current = 0;
     setSessionStatus(null);
@@ -504,6 +506,7 @@ export function useChatSession({
   return {
     connection,
     messages,
+    sessionClosed: sessionStatus === 'closed',
     humanAssigned,
     waitingHuman,
     switchToAi,

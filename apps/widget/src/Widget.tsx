@@ -53,8 +53,9 @@ const ACTION_STATUS: Record<AgentActionCard['status'], { label: string; hint: st
   failed: { label: '办理未完成', hint: '请查看回复中的原因，或转人工协助。', tone: 'error' },
 };
 
-function ActionCard({ action, decidingId, error, onDecide }: {
+function ActionCard({ action, decidingId, error, onDecide, unavailable }: {
   action: VisitorAction;
+  unavailable?: string;
   decidingId: string | null;
   error?: string;
   onDecide: (id: string, decision: 'confirm' | 'cancel') => void;
@@ -65,14 +66,14 @@ function ActionCard({ action, decidingId, error, onDecide }: {
     <section className={`agent-card agent-card--${status.tone}`} aria-label={action.title} aria-busy={submitting}>
       <div className="agent-card-head">
         <span className="agent-card-label">操作确认</span>
-        <span className="agent-card-status" role="status">{submitting ? '正在提交…' : status.label}</span>
+        <span className="agent-card-status" role="status">{submitting ? '正在提交…' : (action.status === 'pending' && unavailable) || status.label}</span>
       </div>
       <h3 className="agent-card-title">{action.title}</h3>
       <p className="agent-card-summary">{action.summary}</p>
       {action.demo && <div className="agent-demo">演示订单 · 不会操作真实订单</div>}
-      <p className="agent-card-hint">{status.hint}</p>
+      {!(action.status === 'pending' && unavailable) && <p className="agent-card-hint">{status.hint}</p>}
       {error && <p className="agent-card-error" role="alert">{error}</p>}
-      {action.status === 'pending' && (
+      {action.status === 'pending' && !unavailable && (
         <>
           <div className="agent-card-actions">
             <button type="button" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'cancel')}>取消操作</button>
@@ -217,6 +218,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     retrySend,
     decideAction,
     decidingId,
+    sessionClosed,
     humanAssigned,
     waitingHuman,
     switchToAi,
@@ -482,6 +484,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                       {m.agentAction && (
                         <ActionCard
                           action={m.agentAction}
+                          unavailable={sessionClosed ? '会话已结束' : humanAssigned ? '请与客服确认' : undefined}
                           decidingId={decidingId}
                           error={actionError?.id === m.agentAction.id ? actionError.message : undefined}
                           onDecide={handleDecide}
