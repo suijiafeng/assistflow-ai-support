@@ -12,6 +12,7 @@ interface SessionMessageSourceOptions<RawMessage, UiMessage> {
   fetchTicket: () => Promise<string>;
   openStream: (ticket: string) => EventSource;
   mergeMessages: (messages: RawMessage[]) => UiMessage[];
+  mergeEarlier?: (history: RawMessage[]) => UiMessage[];
   isAccessError: (error: unknown) => boolean;
   onAuthRecheck: () => void;
   onChange: (state: SessionMessageState<UiMessage>) => void;
@@ -83,7 +84,11 @@ export function createSessionMessageSource<RawMessage, UiMessage>(
     try {
       const messages = await options.fetchHistory();
       // 已有更新的 GET、SSE 或发送结果时，较早的历史快照不能把消息/加载状态倒退。
-      if (!active() || request !== historyRequest || revision !== messageRevision) return;
+      if (!active() || request !== historyRequest) return;
+      if (revision !== messageRevision) {
+        if (options.mergeEarlier) publish({ messages: options.mergeEarlier(messages) });
+        return;
+      }
       applyServer(messages);
     } catch (error) {
       if (!active() || request !== historyRequest || revision !== messageRevision) return;

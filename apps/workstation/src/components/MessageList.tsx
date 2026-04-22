@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
 import Icon from '../ui/Icon.js';
@@ -57,6 +57,7 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
                   key={j}
                   src={a.dataUrl}
                   alt={a.name || '图片附件'}
+                  width={160} height={120} loading="lazy"
                   onClick={() => window.open(a.dataUrl, '_blank')}
                 />
               ))}
@@ -65,7 +66,7 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
         </div>}
         {m.agentTrace && m.agentTrace.length > 0 && (
           <details className="agent-trace">
-            <summary><Icon name="zap" size={13} /><span>本轮工具执行</span><span className="trace-count">{m.agentTrace.length} 项</span><Icon name="chevron-down" size={13} /></summary>
+            <summary><span>办理记录</span><span className="trace-count">{m.agentTrace.length} 项</span><Icon name="chevron-down" size={13} /></summary>
             <ul>
               {m.agentTrace.map((step, index) => (
                 <li key={`${step.tool}-${index}`}>
@@ -100,6 +101,10 @@ interface MessageListProps {
 export default function MessageList({ messages, customerName, status = 'ready', currentAgentId }: MessageListProps) {
   const listEl = useRef<HTMLDivElement | null>(null);
   const [atBottom, setAtBottom] = useState(true);
+  const [firstId, setFirstId] = useState<string>();
+  const previousHeight = useRef<number | null>(null);
+  const pageSize = 80;
+  const start = firstId ? Math.max(0, messages.findIndex(m => m.id === firstId)) : Math.max(0, messages.length - pageSize);
 
   const scrollToBottom = useCallback(() => {
     const el = listEl.current;
@@ -108,18 +113,29 @@ export default function MessageList({ messages, customerName, status = 'ready', 
 
   const onScroll = useCallback(() => {
     const el = listEl.current;
-    if (el) setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 40);
-  }, []);
+    if (!el) return;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (!bottom && !firstId) setFirstId(messages[start]?.id);
+    setAtBottom(bottom);
+  }, [firstId, messages, start]);
 
-  // 新消息：贴底时自动跟随，否则保持位置（由“回到底部”按钮提示）
-  useEffect(() => {
-    if (atBottom) scrollToBottom();
-  }, [messages, atBottom, scrollToBottom]);
+  useLayoutEffect(() => {
+    const el = listEl.current;
+    if (el && previousHeight.current !== null) {
+      el.scrollTop += el.scrollHeight - previousHeight.current;
+      previousHeight.current = null;
+    } else if (atBottom) scrollToBottom();
+  }, [messages, atBottom, firstId, scrollToBottom]);
 
   return (
     <div className="list-wrap">
       <div ref={listEl} className="msgs" role="log" aria-live="polite" aria-label="对话消息" onScroll={onScroll}>
-        {messages.map((m) => (
+        {start > 0 && <button className="earlier-messages" type="button" onClick={() => {
+          previousHeight.current = listEl.current?.scrollHeight ?? null;
+          setAtBottom(false);
+          setFirstId(messages[Math.max(0, start - pageSize)].id);
+        }}>查看更早的消息 · 还有 {start} 条</button>}
+        {messages.slice(start).map((m) => (
           <MessageRow key={m.id} m={m} customerName={customerName} currentAgentId={currentAgentId} />
         ))}
         {!messages.length && status === 'ready' && (
@@ -127,7 +143,7 @@ export default function MessageList({ messages, customerName, status = 'ready', 
         )}
       </div>
       {!atBottom && (
-        <button className="to-bottom" onClick={() => { setAtBottom(true); scrollToBottom(); }} aria-label="回到底部">↓</button>
+        <button className="to-bottom" onClick={() => { setAtBottom(true); scrollToBottom(); }}>回到最新消息 ↓</button>
       )}
     </div>
   );

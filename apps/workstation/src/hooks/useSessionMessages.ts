@@ -26,6 +26,11 @@ export function useSessionMessages(sessionId: string | null) {
   useEffect(() => {
     if (!scope.sessionId) return;
     const id = scope.sessionId;
+    let visible: Message[] = [];
+    const merge = (list: Message[]) => {
+      visible = messageArchive.merge(id, list, visible) as Message[];
+      return normalizeMessages(visible);
+    };
     const source = createSessionMessageSource<Message, UiMessage>({
       fetchHistory: async () => {
         const data = await requestJson<{ messages: Message[] }>(`/api/sessions/${encodeURIComponent(id)}`);
@@ -36,7 +41,16 @@ export function useSessionMessages(sessionId: string | null) {
       openStream: (ticket) => new EventSource(
         `${SSE_BASE}/api/sessions/${encodeURIComponent(id)}/events?ticket=${encodeURIComponent(ticket)}`,
       ),
-      mergeMessages: (list) => normalizeMessages(messageArchive.merge(id, list) as Message[]),
+      mergeMessages: merge,
+      mergeEarlier: (history) => {
+        const known = new Map(visible.map(message => [message.id, message]));
+        return merge(history.flatMap(message => {
+          const live = known.get(message.id);
+          if (!live) return [message];
+          return message.attachments?.length && !live.attachments?.length
+            ? [{ ...live, attachments: message.attachments }] : [];
+        }));
+      },
       isAccessError: (error) => error instanceof ApiError && (error.status === 401 || error.status === 403),
       onAuthRecheck: requestAuthRecheck,
       onChange: (state) => setSnapshot({ scope, state }),

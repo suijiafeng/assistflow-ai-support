@@ -93,17 +93,22 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
             <h4><Icon name="zap" size={15} />AI 辅助信息</h4>
             <dl>
               <div><dt>最近意图</dt><dd>{intentText(wf.intent)}</dd></div>
-              <div><dt>情绪</dt><dd>{SENTIMENT_TEXT[wf.sentiment] || wf.sentiment}</dd></div>
-              <div><dt>AI 回复</dt><dd>{wf.ai?.used ? `${wf.ai.provider} ${wf.ai.model}` : '本地规则'}</dd></div>
             </dl>
-            {wf.sources?.length > 0 && (
-              <div className="faq-sources">
-                <span className="sources-label">参考知识</span>
-                {wf.sources.map((s) => (
-                  <div key={s.id} className="faq-source"><span>{s.question}</span><i title="本地检索匹配分值">{s.score}</i></div>
-                ))}
-              </div>
-            )}
+            <details className="detail-technical">
+              <summary>回复详情<Icon name="chevron-down" size={14} /></summary>
+              <dl>
+                <div><dt>情绪</dt><dd>{SENTIMENT_TEXT[wf.sentiment] || wf.sentiment}</dd></div>
+                <div><dt>AI 回复</dt><dd>{wf.ai?.used ? `${wf.ai.provider} ${wf.ai.model}` : '本地规则'}</dd></div>
+              </dl>
+              {wf.sources?.length > 0 && (
+                <div className="faq-sources">
+                  <span className="sources-label">参考问答和匹配分</span>
+                  {wf.sources.map((s) => (
+                    <div key={s.id} className="faq-source"><span>{s.question}</span><i title="本地检索匹配分值">{s.score}</i></div>
+                  ))}
+                </div>
+              )}
+            </details>
           </section>
         )}
 
