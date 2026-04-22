@@ -64,11 +64,9 @@ export class SessionAccessGuard implements CanActivate {
       });
     }
     const siteKey = String((req.headers['x-site-key'] as string) || (req.query as any)?.siteKey || '').trim();
-    if (siteKey) {
-      const { session } = await this.sessions.loadDetail(sessionId);
-      if (session?.tenantKey && session.tenantKey !== siteKey) {
-        throw new ForbiddenException({ error: 'session_tenant_mismatch' });
-      }
+    const { session } = await this.sessions.loadDetail(sessionId);
+    if (siteKey && session?.tenantKey && session.tenantKey !== siteKey) {
+      throw new ForbiddenException({ error: 'session_tenant_mismatch' });
     }
     req.sessionAccess = { agent: null };
     return true;

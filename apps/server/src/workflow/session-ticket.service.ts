@@ -47,7 +47,11 @@ export class SessionTicketService {
     }
   }
 
-  syncTicketToSession(ticket: Ticket): Session | null {
-    return this.sessions.syncFromTicket(ticket);
+  ensureSessionMessages(ticket: Ticket): Promise<void> {
+    return this.sessions.ensureMessages(ticket.sessionId);
+  }
+
+  syncTicketToSession(ticket: Ticket, agent: AuthenticatedAgent): Session | null {
+    return this.sessions.syncFromTicket(ticket, agent);
   }
 }

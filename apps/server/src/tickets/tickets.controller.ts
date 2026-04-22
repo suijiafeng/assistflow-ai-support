@@ -55,13 +55,17 @@ export class TicketsController {
   }
 
   @Patch(':ticketId')
-  updateTicket(@Param('ticketId') ticketId: string, @Body() body: any, @Req() req: any) {
+  async updateTicket(@Param('ticketId') ticketId: string, @Body() body: any, @Req() req: any) {
     const ticket = this.tickets.findById(ticketId);
 
     if (!ticket) {
       throw new NotFoundException({ error: 'ticket not found' });
     }
-    this.workflow.assertCanOperate(ticket, req.agent as AuthenticatedAgent);
+    const agent = req.agent as AuthenticatedAgent;
+    this.workflow.assertCanOperate(ticket, agent);
+    await this.workflow.ensureSessionMessages(ticket);
+    // 冷消息读取期间可能已有其他客服接待，写入前重新核对。
+    this.workflow.assertCanOperate(ticket, agent);
 
     const nextStatus = body?.status ? String(body.status) : ticket.status;
     const nextPriority = body?.priority ? String(body.priority) : ticket.priority;
@@ -85,7 +89,7 @@ export class TicketsController {
       priority: nextPriority,
       resolution: body?.resolution,
     });
-    const session = this.workflow.syncTicketToSession(updatedTicket);
+    const session = this.workflow.syncTicketToSession(updatedTicket, agent);
     this.workflow.notify(updatedTicket.sessionId);
 
     return {

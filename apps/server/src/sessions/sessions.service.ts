@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { LIMITS, isUrgentSession } from '@assistflow/shared';
 import type {
   Attachment,
@@ -14,19 +14,35 @@ import type {
 import { extractInquiryId } from '../rules/rules.js';
 import { inferVisitorFromSessionId } from '../common/normalize.js';
 import { StoreService } from '../store/store.service.js';
+import { summarizeMessages, type ConversationSummary } from '../store/store.js';
 
 @Injectable()
 export class SessionsService implements OnModuleInit {
   private readonly sessions = new Map<string, Session>();
   private readonly conversations = new Map<string, Message[]>();
+  private summaries = new Map<string, ConversationSummary>();
+  private readonly inUse = new Set<string>();
+  private readonly replies = new Map<string, AbortController>();
+
+  // 聊天请求已按会话串行，人工接管和结案不必等待模型。
+  watchReply(sessionId: string, controller: AbortController) {
+    this.replies.set(sessionId, controller);
+    return () => this.replies.delete(sessionId);
+  }
 
   constructor(private readonly store: StoreService) {}
 
   async onModuleInit() {
     await this.store.whenReady;
     const persisted = this.store.getPersisted();
-    for (const [id, data] of persisted.sessions) this.sessions.set(id, data);
-    for (const [id, messages] of persisted.conversations) this.conversations.set(id, messages);
+    for (const [id, data] of persisted.sessions) {
+      // 旧版工单可能已标记接入却没有负责人，重新放回待接入队列。
+      this.sessions.set(id, data.status === 'assigned' && !data.assignedAgentId
+        ? { ...data, status: 'waiting_human', assignedAt: null, assignedAgentName: null, needHuman: true }
+        : data);
+    }
+    if (persisted.conversationSummaries) this.summaries = persisted.conversationSummaries;
+    for (const [id, messages] of persisted.conversations) this.cacheMessages(id, messages);
   }
 
   get(sessionId: string): Session | undefined {
@@ -34,7 +50,52 @@ export class SessionsService implements OnModuleInit {
   }
 
   getMessages(sessionId: string): Message[] {
-    return this.conversations.get(sessionId) || [];
+    const messages = this.conversations.get(sessionId);
+    if (!messages && this.summaries.get(sessionId)?.messageCount) {
+      // 冷消息未读回时，不能用空数组覆盖数据库中已有的对话。
+      throw new ServiceUnavailableException({ error: 'conversation unavailable' });
+    }
+    return messages ?? [];
+  }
+
+  /** 聊天请求按会话串行。等待模型期间保留本轮历史，结束后再执行缓存淘汰。 */
+  async withConversation<T>(sessionId: string, work: () => Promise<T>): Promise<T> {
+    this.inUse.add(sessionId);
+    try {
+      return await work();
+    } finally {
+      this.inUse.delete(sessionId);
+      this.trimConversations();
+    }
+  }
+
+  private cacheMessages(sessionId: string, messages: Message[]) {
+    touch(this.conversations, sessionId, messages);
+    this.summaries.set(sessionId, summarizeMessages(messages));
+    this.trimConversations();
+  }
+
+  private trimConversations() {
+    // 持久化会话按完整记录写回。长对话占用多个缓存位，当前读取的会话和处理中的请求保留。
+    let size = 0;
+    let newest: string | undefined;
+    for (const [id, messages] of this.conversations) {
+      newest = id;
+      size += Math.max(1, Math.ceil(messages.length / LIMITS.MAX_MESSAGES_PER_SESSION));
+    }
+    for (const [id, messages] of this.conversations) {
+      if (size <= LIMITS.MAX_CONVERSATIONS) break;
+      if (id === newest || this.inUse.has(id)) continue;
+      size -= Math.max(1, Math.ceil(messages.length / LIMITS.MAX_MESSAGES_PER_SESSION));
+      this.conversations.delete(id);
+      if (!this.store.enabled) this.summaries.delete(id);
+    }
+  }
+
+  async ensureMessages(sessionId: string): Promise<void> {
+    if (!this.conversations.has(sessionId) && this.summaries.has(sessionId)) {
+      await this.loadDetail(sessionId);
+    }
   }
 
   list(): Session[] {
@@ -42,7 +103,7 @@ export class SessionsService implements OnModuleInit {
   }
 
   get messageCount(): number {
-    return [...this.conversations.values()].reduce((total, messages) => total + messages.length, 0);
+    return [...this.summaries.values()].reduce((total, summary) => total + summary.messageCount, 0);
   }
 
   isHumanAssigned(sessionId: string): boolean {
@@ -95,38 +156,48 @@ export class SessionsService implements OnModuleInit {
   }
 
   setSession(session: Session): Session {
+    const previous = this.sessions.get(session.sessionId);
     touch(this.sessions, session.sessionId, session);
+    if (session.status !== previous?.status && (session.status === 'assigned' || session.status === 'closed')) {
+      this.replies.get(session.sessionId)?.abort();
+    }
     this.store.saveSession(session);
-    trimMap(this.sessions, LIMITS.MAX_SESSIONS);
+    // 工单权限依赖完整的会话归属。持久化模式保留索引，只有纯内存演示裁剪会话。
+    if (!this.store.enabled) trimMap(this.sessions, LIMITS.MAX_SESSIONS);
     return session;
   }
 
   setConversation(sessionId: string, messages: Message[]): Message[] {
-    touch(this.conversations, sessionId, messages);
+    this.cacheMessages(sessionId, messages);
     this.store.saveConversation(sessionId, messages);
-    trimMap(this.conversations, LIMITS.MAX_CONVERSATIONS);
     return messages;
   }
 
   async loadDetail(sessionId: string): Promise<{ session: Session | null; messages: Message[] }> {
-    let session = this.sessions.get(sessionId) ?? null;
-    let messages = this.conversations.get(sessionId);
-    if (!session) {
-      session = await this.store.loadSession(sessionId);
-      if (session) {
-        touch(this.sessions, sessionId, session);
-        trimMap(this.sessions, LIMITS.MAX_SESSIONS);
+    if (!this.sessions.has(sessionId)) {
+      const loaded = await this.store.loadSession(sessionId);
+      if (loaded && !this.sessions.has(sessionId)) {
+        touch(this.sessions, sessionId, loaded);
+        if (!this.store.enabled) trimMap(this.sessions, LIMITS.MAX_SESSIONS);
       }
     }
-    if (messages === undefined) {
-      const loaded = await this.store.loadConversation(sessionId);
-      if (loaded) {
-        messages = loaded;
-        touch(this.conversations, sessionId, loaded);
-        trimMap(this.conversations, LIMITS.MAX_CONVERSATIONS);
+    if (!this.conversations.has(sessionId)) {
+      let loaded: Message[] | null;
+      try {
+        loaded = await this.store.loadConversation(sessionId);
+      } catch (cause) {
+        throw new ServiceUnavailableException({ error: 'conversation unavailable' }, { cause });
+      }
+      // 回源期间，别的请求可能已接待或追加消息。不能用未写全的旧快照覆盖新消息。
+      if (loaded && !this.conversations.has(sessionId)) {
+        const latest = this.summaries.get(sessionId);
+        if (latest && (latest.messageCount !== loaded.length || latest.lastMessageId !== (loaded.at(-1)?.id ?? null))) {
+          throw new ServiceUnavailableException({ error: 'conversation unavailable' });
+        }
+        this.cacheMessages(sessionId, loaded);
       }
     }
-    return { session, messages: messages ?? [] };
+    return { session: this.get(sessionId) ?? null, messages: this.getMessages(sessionId) };
   }
 
   createMessage(params: {
@@ -158,7 +229,8 @@ export class SessionsService implements OnModuleInit {
   }
 
   appendMessages(currentMessages: Message[], ...nextMessages: Message[]): Message[] {
-    return [...currentMessages, ...nextMessages].slice(-LIMITS.MAX_MESSAGES_PER_SESSION);
+    const messages = [...currentMessages, ...nextMessages];
+    return this.store.enabled ? messages : messages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION);
   }
 
   upsertSession(params: {
@@ -207,13 +279,16 @@ export class SessionsService implements OnModuleInit {
     return this.setSession(session);
   }
 
-  syncFromTicket(ticket: Ticket): Session | null {
+  syncFromTicket(ticket: Ticket, agent: { id: string; name: string }): Session | null {
     const session = this.sessions.get(ticket.sessionId);
     if (!session) return null;
     const isResolved = ticket.status === 'resolved';
     const nextSession: Session = {
       ...session,
       status: isResolved ? 'closed' : ticket.status === 'processing' ? 'assigned' : session.status,
+      ...(ticket.status === 'processing' && !session.assignedAgentId
+        ? { assignedAgentId: agent.id, assignedAgentName: agent.name }
+        : {}),
       assignedAt: isResolved
         ? null
         : ticket.status === 'processing'
@@ -280,16 +355,10 @@ export class SessionsService implements OnModuleInit {
     const all = [...this.sessions.values()];
     const scoped = agent ? all.filter((session) => this.canView(session, agent)) : all;
     return {
-      sessions: scoped.sort(sortSessions).map((session) => {
-        const msgs = this.conversations.get(session.sessionId);
-        return {
-          ...session,
-          messageCount: msgs?.length || 0,
-          lastMessageId: msgs?.at(-1)?.id ?? null,
-          // 系统提示不算「有人回复过」，否则队列里会把仍在等客服的会话标成已回复
-          lastMessageRole: lastHumanRole(msgs),
-        };
-      }),
+      sessions: scoped.sort(sortSessions).map((session) => ({
+        ...session,
+        ...(this.summaries.get(session.sessionId) ?? summarizeMessages([])),
+      })),
     };
   }
 
@@ -304,7 +373,7 @@ export class SessionsService implements OnModuleInit {
   getSessionPayload(sessionId: string): { session: Session | null; messages: Message[] } {
     return {
       session: this.sessions.get(sessionId) || null,
-      messages: this.conversations.get(sessionId) || [],
+      messages: this.conversations.get(sessionId)?.slice(-LIMITS.MAX_MESSAGES_PER_SESSION) || [],
     };
   }
 }
@@ -314,12 +383,6 @@ function resolveSessionStatus(current: Session | undefined, workflow: Workflow):
   if (current?.status === 'assigned') return 'assigned';
   if (workflow.needHuman) return 'waiting_human';
   return current?.status || 'bot';
-}
-
-/** 最后一条非系统消息的发送方：user=访客在等回复，assistant=AI/客服已回过 */
-function lastHumanRole(messages: Message[] | undefined): 'user' | 'assistant' | null {
-  const last = [...(messages || [])].reverse().find((m) => m.actor !== 'system');
-  return last?.role ?? null;
 }
 
 function sortSessions(a: Session, b: Session): number {
@@ -344,7 +407,7 @@ function touch<K, V>(map: Map<K, V>, key: K, value: V) {
   map.set(key, value);
 }
 
-/** 内存只保留最近使用的 N 条；淘汰只影响内存，库里仍有，可由 loadDetail 回灌 */
+/** 纯内存模式只保留最近使用的 N 条会话。 */
 function trimMap<K, V>(map: Map<K, V>, maxEntries: number) {
   while (map.size > maxEntries) {
     const firstKey = map.keys().next().value as K;

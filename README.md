@@ -41,7 +41,7 @@ Node.js 22、NestJS 10、React 18、Vite 5、TypeScript 5、SSE、SQLite（可�
 
 - 同一个 Nest 进程托管 API、演示站、挂件和工作台。客服的 SSE 先换 60 秒票据，长效 JWT 不放进 URL。
 - 角色写在 JWT 里，但每次请求都再对照当前账号：停用或降级后立刻失效。
-- 热数据在内存里，按最近使用淘汰，同时写入 SQLite 或 Postgres；淘汰掉的会话还能从库里读回。
+- SQLite 和 Postgres 保存完整会话，长对话按需读取。会话详情接口返回完整历史，实时推送和发送回包只带最近 80 条。纯内存模式每个会话保留最近 80 条消息。
 - `npm test` 跑服务端测试，`npm run smoke` 覆盖登录、转人工和工单。CI 在 `main` 和 `develop` 上构建、跑测试，并检查生产镜像的 `/api/health`。
 
 ## 快速开始

@@ -1,3 +1,4 @@
+import { LIMITS } from '@assistflow/shared';
 import {
   BadRequestException,
   Body,
@@ -133,7 +134,8 @@ export class SessionsController {
 
   @UseGuards(AgentAuthGuard)
   @Post(':sessionId/resolve')
-  resolveSession(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+  async resolveSession(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+    await this.sessions.ensureMessages(sessionId);
     const session = this.sessions.get(sessionId);
     const resolution = String(body?.resolution || '人工客服已标记解决').trim().slice(0, 120);
     if (!session) throw new NotFoundException({ error: 'session not found' });
@@ -174,8 +176,9 @@ export class SessionsController {
 
   @UseGuards(AgentAuthGuard)
   @Post(':sessionId/messages')
-  postMessage(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+  async postMessage(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
     const actor = body?.actor === 'customer' ? 'customer' : 'agent';
+    await this.sessions.ensureMessages(sessionId);
     const session = this.sessions.get(sessionId);
     const content = String(body?.content || '').trim();
     const agent = req.agent as AuthenticatedAgent;
@@ -229,13 +232,14 @@ export class SessionsController {
     this.sessions.setConversation(sessionId, nextMessages);
     this.sessions.setSession(updatedSession);
     this.workflow.notify(sessionId);
-    return { session: updatedSession, messages: nextMessages };
+    return { session: updatedSession, messages: nextMessages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION) };
   }
 
   @UseGuards(AgentAuthGuard)
   @Post(':sessionId/profile')
-  setProfile(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+  async setProfile(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
     const profile = normalizeProfile(body);
+    await this.sessions.ensureMessages(sessionId);
     const current = this.sessions.get(sessionId);
     if (!current) throw new NotFoundException({ error: 'session not found' });
     const agent = req.agent as AuthenticatedAgent;

@@ -1,3 +1,4 @@
+import { LIMITS } from '@assistflow/shared';
 import type { AgentActionCard, Message, Session } from '@assistflow/shared';
 
 /**
@@ -83,7 +84,7 @@ export function toVisitorChatResponse<T>(result: T): any {
     sessionId: r.sessionId,
     reply: r.reply ?? '',
     session: toVisitorSession(r.session),
-    messages: Array.isArray(r.messages) ? r.messages.map(toVisitorMessage) : [],
+    messages: Array.isArray(r.messages) ? r.messages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION).map(toVisitorMessage) : [],
   };
   if (r.visitorToken) out.visitorToken = r.visitorToken;
   if (r.action) out.action = toVisitorAction(r.action);

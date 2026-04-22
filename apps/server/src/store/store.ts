@@ -12,7 +12,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import pg from 'pg';
-import type { DailyMetricPoint, Message, Session, Ticket, WidgetKey } from '@assistflow/shared';
+import { LIMITS } from '@assistflow/shared';
+import type { DailyMetricPoint, Message, Session, SessionSummary, Ticket, WidgetKey } from '@assistflow/shared';
 import { appConfig } from '../config.js';
 import { notifyWriteFailure } from './alert.js';
 
@@ -21,8 +22,35 @@ const { Pool } = pg;
 export interface PersistedData {
   sessions: Array<[string, Session]>;
   conversations: Array<[string, Message[]]>;
+  conversationSummaries?: Map<string, ConversationSummary>;
   tickets: Ticket[];
   widgetKeys: WidgetKey[];
+}
+
+export type ConversationSummary = Pick<SessionSummary, 'messageCount' | 'lastMessageId' | 'lastMessageRole'>;
+
+// 队列和未读标记只需这三项。系统提示不算客服已经回复。
+export function summarizeMessages(messages: Message[]): ConversationSummary {
+  return {
+    messageCount: messages.length,
+    lastMessageId: messages.at(-1)?.id ?? null,
+    lastMessageRole: [...messages].reverse().find(m => m.actor !== 'system')?.role ?? null,
+  };
+}
+
+// 启动时分批读历史，避免把所有会话的图片同时装入内存。
+function conversationIndex() {
+  const conversations: PersistedData['conversations'] = [];
+  const conversationSummaries = new Map<string, ConversationSummary>();
+  return {
+    snapshot: { conversations, conversationSummaries },
+    add(id: string, messages: Message[]) {
+      conversationSummaries.set(id, summarizeMessages(messages));
+      if (messages.length <= LIMITS.MAX_MESSAGES_PER_SESSION && conversations.length < LIMITS.MAX_CONVERSATIONS) {
+        conversations.push([id, messages]);
+      }
+    },
+  };
 }
 
 export interface StoreStats {
@@ -145,6 +173,19 @@ export function createStore(opt: CreateStoreOptions = {}): Store {
 /** Postgres 后端（写穿透）。ownsPool=true 时 close 会真正结束连接池。 */
 function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
   const stats: StoreStats = { writeErrors: 0, lastError: null };
+  // PostgreSQL 连接池会并行执行请求。同一记录的旧快照必须先写完，避免覆盖后来的回复或删除。
+  const pending = new Map<string, Promise<void>>();
+  function orderedQuery(key: string, sql: string, values: unknown[]) {
+    const previous = pending.get(key) ?? Promise.resolve();
+    const query = previous.then(() => pool.query(sql, values));
+    const clear = () => {
+      if (pending.get(key) === tail) pending.delete(key);
+    };
+    const tail = query.then(clear, clear);
+    pending.set(key, tail);
+    return query;
+  }
+
   // 写穿透失败不应让请求崩溃：兜底记录并计入健康状态（不再静默）。
   function fireAndForget(promise: Promise<unknown>, label: string): Promise<void> {
     return Promise.resolve(promise)
@@ -201,20 +242,30 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
         )`);
     },
 
-    // 启动时一次性载入内存。tickets/widget_keys 按 updated_at 升序，保持与内存数组的插入顺序近似。
+    // 分批建立消息索引，长会话只在需要时读回。
     async loadAll() {
-      const [sessionsRes, conversationsRes, ticketsRes, widgetKeysRes] = await Promise.all([
+      const [sessionsRes, ticketsRes, widgetKeysRes] = await Promise.all([
         pool.query('SELECT session_id, data FROM sessions'),
-        pool.query('SELECT session_id, messages FROM conversations'),
         pool.query('SELECT data FROM tickets ORDER BY updated_at ASC'),
         pool.query('SELECT data FROM widget_keys ORDER BY updated_at ASC'),
       ]);
 
+      const history = conversationIndex();
+      let cursor: string | undefined;
+      const pageSize = 20;
+      while (true) {
+        const { rows }: { rows: Array<{ session_id: string; messages: Message[] }> } = await pool.query(
+          `SELECT session_id, messages FROM conversations ${cursor === undefined ? '' : 'WHERE session_id > $1'}
+           ORDER BY session_id LIMIT ${pageSize}`,
+          cursor === undefined ? [] : [cursor]
+        );
+        for (const row of rows) history.add(row.session_id, row.messages);
+        if (rows.length < pageSize) break;
+        cursor = rows.at(-1)!.session_id;
+      }
       return {
         sessions: sessionsRes.rows.map((row) => [row.session_id, row.data] as [string, Session]),
-        conversations: conversationsRes.rows.map(
-          (row) => [row.session_id, row.messages] as [string, Message[]]
-        ),
+        ...history.snapshot,
         tickets: ticketsRes.rows.map((row) => row.data as Ticket),
         widgetKeys: widgetKeysRes.rows.map((row) => row.data as WidgetKey),
       };
@@ -245,7 +296,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     saveConversation(sessionId, messages) {
       if (!sessionId) return Promise.resolve();
       return fireAndForget(
-        pool.query(
+        orderedQuery(`conversation:${sessionId}`,
           `INSERT INTO conversations (session_id, messages, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (session_id)
@@ -259,7 +310,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     deleteConversation(sessionId) {
       if (!sessionId) return Promise.resolve();
       return fireAndForget(
-        pool.query('DELETE FROM conversations WHERE session_id = $1', [sessionId]),
+        orderedQuery(`conversation:${sessionId}`, 'DELETE FROM conversations WHERE session_id = $1', [sessionId]),
         `delete conversation ${sessionId}`
       );
     },
@@ -333,6 +384,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
       return res.rows[0]?.data ?? null;
     },
     async getConversation(sessionId) {
+      await pending.get(`conversation:${sessionId}`);
       const res = await pool.query('SELECT messages FROM conversations WHERE session_id = $1', [sessionId]);
       return res.rows[0]?.messages ?? null;
     },
@@ -362,6 +414,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     },
 
     async close() {
+      await Promise.all(pending.values());
       if (ownsPool) {
         await pool.end();
       }
@@ -429,10 +482,10 @@ function createSqliteStore(dbPath: string): Store {
         .prepare('SELECT session_id, data FROM sessions')
         .all()
         .map((row: any) => [row.session_id, JSON.parse(row.data)] as [string, Session]);
-      const conversations = db
-        .prepare('SELECT session_id, messages FROM conversations')
-        .all()
-        .map((row: any) => [row.session_id, JSON.parse(row.messages)] as [string, Message[]]);
+      const history = conversationIndex();
+      for (const row of db.prepare('SELECT session_id, messages FROM conversations').iterate()) {
+        history.add(row.session_id, JSON.parse(row.messages));
+      }
       const tickets = db
         .prepare('SELECT data FROM tickets ORDER BY updated_at ASC')
         .all()
@@ -441,7 +494,7 @@ function createSqliteStore(dbPath: string): Store {
         .prepare('SELECT data FROM widget_keys ORDER BY updated_at ASC')
         .all()
         .map((row: any) => JSON.parse(row.data) as WidgetKey);
-      return { sessions, conversations, tickets, widgetKeys };
+      return { sessions, ...history.snapshot, tickets, widgetKeys };
     },
 
     saveSession(session) {
