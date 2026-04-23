@@ -114,7 +114,10 @@ export const appConfig = {
   // 静态站点开关（默认全开）：按需关闭后对应路径返回 404，API 不受影响。
   // demo=根路径演示站，widget=/widget 嵌入脚本，workstation=/workstation 客服工作台。
   // 拆分部署（前端走 CDN/独立容器）时通常全关，server 只保留 API。
-  demoEnabled: parseBooleanEnv(process.env.DEMO_ENABLED, true),
+  // 静态演示站和引导账号的开关不代表允许查询演示业务。
+  demoBusinessData: parseBooleanEnv(process.env.ALLOW_DEMO_BUSINESS_DATA,
+    process.env.NODE_ENV !== 'production'),
+  demoEnabled: parseBooleanEnv(process.env.DEMO_ENABLED, process.env.NODE_ENV !== 'production'),
   widgetEnabled: parseBooleanEnv(process.env.WIDGET_ENABLED, true),
   workstationEnabled: parseBooleanEnv(process.env.WORKSTATION_ENABLED, true),
   // 任意 OpenAI 兼容服务：AI_PROVIDER 选预设，AI_BASE_URL / AI_MODEL / AI_API_KEY 覆盖。

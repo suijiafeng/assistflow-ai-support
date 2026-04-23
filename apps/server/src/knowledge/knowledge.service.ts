@@ -16,7 +16,27 @@ import {
 } from '../rules/rules.js';
 
 /** 需要监听热更新的知识库数据文件 */
-const DATA_FILES = ['faqs.json', 'inquiries.json', 'small-talk.json'] as const;
+const DATA_FILES = ['faqs.json', 'small-talk.json'] as const;
+
+// 查询结果直接返回给访客，仅允许公开字段，避免把内部备注或联系方式带出去。
+function publicInquiries(raw: string): Inquiry[] {
+  const rows: unknown = JSON.parse(raw);
+  if (!Array.isArray(rows)) throw new Error('INQUIRIES_FILE 应为 JSON 数组');
+  const ids = new Set<string>();
+  return rows.map((row, index) => {
+    const field = (key: keyof Inquiry) => {
+      const value = row?.[key];
+      if (typeof value !== 'string' || !value.trim()) throw new Error(`进度记录第 ${index + 1} 条缺少 ${key}`);
+      return value.trim();
+    };
+    const id = field('id').toUpperCase();
+    if (extractInquiryId(id) !== id || ids.has(id)) throw new Error(`进度记录第 ${index + 1} 条编号无效或重复`);
+    ids.add(id);
+    return { id, type: field('type'), title: field('title'), statusText: field('statusText'),
+      nextStep: field('nextStep'), eta: field('eta') };
+  });
+}
+
 const MAX_MISS_QUERY_KEYS = 500;
 const MIN_TRACK_QUERY_LEN = 2;
 
@@ -63,6 +83,13 @@ export class KnowledgeService implements OnModuleInit, OnModuleDestroy {
     return process.env.DATA_DIR || appConfig.dataDir;
   }
 
+  private get inquiryPath(): string | null {
+    const custom = process.env.INQUIRIES_FILE?.trim();
+    if (custom) return path.resolve(this.dataDir, custom);
+    // 旧部署卷也可能保留整套示例，不能根据文件存在与否推断其为正式数据。
+    return appConfig.demoBusinessData ? path.join(this.dataDir, 'inquiries.json') : null;
+  }
+
   async onModuleInit() {
     // 首次加载失败直接抛出，阻止服务带着空知识库静默启动（fail-fast）
     await this.load();
@@ -84,14 +111,16 @@ export class KnowledgeService implements OnModuleInit, OnModuleDestroy {
    * 失败时抛出：启动阶段直接 fail-fast，热更新阶段由调用方保留旧快照。
    */
   async load(): Promise<void> {
+    const inquiryPath = this.inquiryPath;
     const [faqsRaw, inquiriesRaw, smallTalkRaw] = await Promise.all([
       fs.readFile(path.join(this.dataDir, 'faqs.json'), 'utf8'),
-      fs.readFile(path.join(this.dataDir, 'inquiries.json'), 'utf8'),
+      inquiryPath ? fs.readFile(inquiryPath, 'utf8') : '[]',
       fs.readFile(path.join(this.dataDir, 'small-talk.json'), 'utf8'),
     ]);
 
     const faqs: Faq[] = JSON.parse(faqsRaw);
-    const inquiries: Inquiry[] = JSON.parse(inquiriesRaw);
+    const inquiries: Inquiry[] = appConfig.demoBusinessData && !process.env.INQUIRIES_FILE?.trim()
+      ? JSON.parse(inquiriesRaw) : publicInquiries(inquiriesRaw);
     const smallTalkGroups: SmallTalkGroup[] = JSON.parse(smallTalkRaw);
 
     // 解析全部成功后再原子替换，保证三份数据与索引一致
@@ -217,9 +246,11 @@ export class KnowledgeService implements OnModuleInit, OnModuleDestroy {
 
   /** 监听全部知识库数据文件；任一变更触发防抖重载（500ms）。 */
   private watchDataFiles(): void {
-    for (const file of DATA_FILES) {
+    const paths = DATA_FILES.map(name => path.join(this.dataDir, name));
+    if (this.inquiryPath) paths.push(this.inquiryPath);
+    for (const file of paths) {
       try {
-        const watcher = watch(path.join(this.dataDir, file), () => this.scheduleReload(file));
+        const watcher = watch(file, () => this.scheduleReload(path.basename(file)));
         this.watchers.push(watcher);
       } catch {
         // 文件不存在或平台不支持 watch 时静默降级
@@ -246,7 +277,8 @@ export class KnowledgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   searchFaqs(message: string): ScoredFaq[] {
-    const results = this.searcher(message);
+    const results = this.searcher(message).filter(faq =>
+      appConfig.demoBusinessData || faq.id !== 'inquiry_lookup' || !extractInquiryId(faq.answer));
     this.recordFaqSearch(message, results);
     return results;
   }

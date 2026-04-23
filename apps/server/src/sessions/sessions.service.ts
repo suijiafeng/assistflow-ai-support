@@ -14,7 +14,7 @@ import type {
 import { extractInquiryId } from '../rules/rules.js';
 import { inferVisitorFromSessionId } from '../common/normalize.js';
 import { StoreService } from '../store/store.service.js';
-import { summarizeMessages, type ConversationSummary } from '../store/store.js';
+import { summarizeMessages, type ConversationSummary, type WriteReceipt } from '../store/store.js';
 
 @Injectable()
 export class SessionsService implements OnModuleInit {
@@ -125,7 +125,7 @@ export class SessionsService implements OnModuleInit {
   }
 
   /** 把会话从人工交还给 AI：清空归属并回到 bot 状态（超时自动 / 访客主动都走这里）。 */
-  releaseToBot(sessionId: string, reason: string): Session | null {
+  releaseToBot(sessionId: string, reason: string, receipt?: WriteReceipt): Session | null {
     const session = this.sessions.get(sessionId);
     if (!session) return null;
     return this.setSession({
@@ -137,7 +137,7 @@ export class SessionsService implements OnModuleInit {
       needHuman: false,
       reason,
       updatedAt: new Date().toISOString(),
-    });
+    }, receipt);
   }
 
   /** 距上一条系统提示是否已超过冷却时间（避免访客每发一条就刷一条提示）。 */
@@ -155,21 +155,23 @@ export class SessionsService implements OnModuleInit {
     return !session.assignedAgentId || session.assignedAgentId === agent.id;
   }
 
-  setSession(session: Session): Session {
+  setSession(session: Session, receipt?: WriteReceipt): Session {
     const previous = this.sessions.get(session.sessionId);
     touch(this.sessions, session.sessionId, session);
     if (session.status !== previous?.status && (session.status === 'assigned' || session.status === 'closed')) {
       this.replies.get(session.sessionId)?.abort();
     }
-    this.store.saveSession(session);
+    const write = this.store.saveSession(session, receipt);
+    receipt?.writes.push(write);
     // 工单权限依赖完整的会话归属。持久化模式保留索引，只有纯内存演示裁剪会话。
     if (!this.store.enabled) trimMap(this.sessions, LIMITS.MAX_SESSIONS);
     return session;
   }
 
-  setConversation(sessionId: string, messages: Message[]): Message[] {
+  setConversation(sessionId: string, messages: Message[], receipt?: WriteReceipt): Message[] {
     this.cacheMessages(sessionId, messages);
-    this.store.saveConversation(sessionId, messages);
+    const write = this.store.saveConversation(sessionId, messages, receipt);
+    receipt?.writes.push(write);
     return messages;
   }
 
@@ -241,7 +243,7 @@ export class SessionsService implements OnModuleInit {
     visitor?: VisitorInfo | null;
     forceStatus?: Session['status'];
     tenantKey?: string | null;
-  }): Session {
+  }, receipt?: WriteReceipt): Session {
     const { sessionId, message, workflow, profile, visitor, forceStatus, tenantKey } = params;
     const now = new Date().toISOString();
     const current = this.sessions.get(sessionId);
@@ -276,10 +278,10 @@ export class SessionsService implements OnModuleInit {
       // 会话建立时绑定租户，之后不随消息改写（防止拿别的租户 siteKey 把会话「搬走」）
       tenantKey: current?.tenantKey ?? tenantKey ?? null,
     };
-    return this.setSession(session);
+    return this.setSession(session, receipt);
   }
 
-  syncFromTicket(ticket: Ticket, agent: { id: string; name: string }, statusChanged = true): Session | null {
+  syncFromTicket(ticket: Ticket, receipt: WriteReceipt, agent: { id: string; name: string }, statusChanged = true): Session | null {
     const session = this.sessions.get(ticket.sessionId);
     if (!session) return null;
     if (!statusChanged) {
@@ -287,7 +289,7 @@ export class SessionsService implements OnModuleInit {
         ...session, ticketId: ticket.id, priority: ticket.priority,
         workflow: session.workflow ? { ...session.workflow, ticket } : session.workflow,
         updatedAt: new Date().toISOString(),
-      });
+      }, receipt);
     }
     const isResolved = ticket.status === 'resolved';
     const nextSession: Session = {
@@ -316,7 +318,7 @@ export class SessionsService implements OnModuleInit {
       resolvedAt: isResolved ? ticket.resolvedAt : session.resolvedAt,
       updatedAt: new Date().toISOString(),
     };
-    return this.setSession(nextSession);
+    return this.setSession(nextSession, receipt);
   }
 
   createEmptySession(sessionId: string): Session {

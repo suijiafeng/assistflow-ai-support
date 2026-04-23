@@ -7,7 +7,6 @@ import { KnowledgeService } from '../knowledge/knowledge.service.js';
 import { detectIntent, detectSentiment, shouldHandoff } from '../rules/rules.js';
 import {
   inferVisitorFromSessionId,
-  normalizeAttachments,
   normalizeProfile,
   normalizeVisitor,
   parseDevice,
@@ -19,6 +18,7 @@ import { TicketsService } from '../tickets/tickets.service.js';
 import { SessionTicketService } from '../workflow/session-ticket.service.js';
 import { WidgetKeysService } from '../widget-keys/widget-keys.service.js';
 import { AgentService } from '../agent/agent.service.js';
+import { createWriteReceipt, saveWarning, type WriteReceipt } from '../store/store.js';
 
 @Injectable()
 export class ChatService {
@@ -40,14 +40,14 @@ export class ChatService {
     if (preferAi) {
       return {
         reason: '访客选择先由 AI 回答',
-        notice: '已切回 AI 助手，我先为你解答；需要真人随时说「转人工」。',
+        notice: '已切回智能助手。需要客服时，请选择「转人工」。',
       };
     }
     const idleLimit = appConfig.handoffIdleReleaseMs;
     if (idleLimit > 0 && this.sessions.humanIdleMs(sessionId) >= idleLimit) {
       return {
         reason: `客服 ${Math.round(idleLimit / 60_000)} 分钟未回复，自动交还 AI`,
-        notice: '客服暂时不在，我先接着为你解答；ta 回来后会继续跟进。',
+        notice: '客服暂时没有回复，已切回智能助手。',
       };
     }
     return null;
@@ -61,11 +61,26 @@ export class ChatService {
     return this.sessionLocks.run(key, () => this.sessions.withConversation(key, work));
   }
 
-  /** 在会话「当前」历史后追加，而不是在某个旧快照后追加 */
-  private appendNow(sessionId: string, ...messages: Message[]): Message[] {
+  // 重试时按原消息查询保存结果，避免重新执行工具。消息退出历史窗口后无需保留回执。
+  private readonly unconfirmed = new WeakMap<Message, WriteReceipt>();
+
+  private async confirmWrites(receipt: WriteReceipt, original?: Message) {
+    const current = original && !receipt.writes.length ? this.unconfirmed.get(original) : receipt;
+    if (!current?.writes.length) return {};
+    const warning = await saveWarning(current);
+    if (original) {
+      if (warning) this.unconfirmed.set(original, current);
+      else this.unconfirmed.delete(original);
+    }
+    return warning ? { saveWarning: warning } : {};
+  }
+
+  /** 生成回复期间客服可能插话，每次都从最新历史追加。 */
+  private appendNow(sessionId: string, receipt: WriteReceipt, ...messages: Message[]): Message[] {
     return this.sessions.setConversation(
       sessionId,
-      this.sessions.appendMessages(this.sessions.getMessages(sessionId), ...messages)
+      this.sessions.appendMessages(this.sessions.getMessages(sessionId), ...messages),
+      receipt
     );
   }
 
@@ -74,9 +89,10 @@ export class ChatService {
     return this.sessions.loadDetail(sessionId);
   }
 
-  async sessionHasHistory(sessionId: string): Promise<boolean> {
-    const { messages } = await this.sessions.loadDetail(sessionId);
-    return messages.length > 0;
+  async sessionExists(sessionId: string): Promise<boolean> {
+    // 会话、消息和工单分开保存。即使只有其中一项写入成功，也不能重新签发首访凭证。
+    const { session, messages } = await this.sessions.loadDetail(sessionId);
+    return !!session || messages.length > 0 || !!this.tickets.getLatestForSession(sessionId);
   }
 
   async handleChat(
@@ -84,20 +100,23 @@ export class ChatService {
     onDelta?: ReplyDeltaHandler,
     clientMeta?: ClientMeta,
     /** 访客断开连接时取消，Agent 和模型请求都会随之中止 */
-    signal?: AbortSignal
-  ): Promise<ChatResponse | { error: string }> {
+    signal?: AbortSignal,
+    onReceived?: () => void
+  ): Promise<ChatResponse> {
+    const receipt = createWriteReceipt();
     const sessionId = String(body?.sessionId || 'default');
     const takeover = new AbortController();
     const stop = this.sessions.watchReply(sessionId, takeover);
+    let result: ChatResponse;
     try {
       const combined = signal ? AbortSignal.any([signal, takeover.signal]) : takeover.signal;
       const stream = onDelta && ((text: string) => { if (!takeover.signal.aborted) onDelta(text); });
-      return await this.processMessage(body, takeover.signal, stream, clientMeta, combined);
+      result = await this.processMessage(body, receipt, takeover.signal, stream, clientMeta, combined, onReceived);
     } catch (error) {
       const session = this.sessions.get(sessionId);
       if (!takeover.signal.aborted || !session) throw error;
       // 已经交给人工或结案。返回客服最新状态，丢弃模型的半截回复和兜底话术。
-      return {
+      result = {
         sessionId, session, messages: this.sessions.getMessages(sessionId), reply: '', handledByAgent: true,
         ai: { provider: this.ai.provider, model: this.ai.getActiveModel(), used: false, fallback: false, error: null },
         intent: session.lastIntent, sentiment: session.sentiment, needHuman: session.needHuman,
@@ -106,11 +125,14 @@ export class ChatService {
     } finally {
       stop();
     }
+    const id = String(body?.clientMessageId || '').slice(0, 64);
+    const original = id ? result.messages.find(m => m.clientMessageId === id) : undefined;
+    return { ...result, ...await this.confirmWrites(receipt, original) };
   }
 
   private async processMessage(
-    body: any, takeover: AbortSignal, onDelta?: ReplyDeltaHandler, clientMeta?: ClientMeta,
-    signal?: AbortSignal
+    body: any, receipt: WriteReceipt, takeover: AbortSignal, onDelta?: ReplyDeltaHandler, clientMeta?: ClientMeta,
+    signal?: AbortSignal, onReceived?: () => void
   ): Promise<ChatResponse> {
     const message = String(body?.message || '').trim();
     const sessionId = String(body?.sessionId || 'default');
@@ -127,7 +149,7 @@ export class ChatService {
           location: baseVisitor.location ?? null,
         }
       : null;
-    const attachments = normalizeAttachments(body?.attachments);
+    const attachments = body.attachments;
     const clientMessageId = String(body?.clientMessageId || '').slice(0, 64) || null;
     // 已有会话一律按它绑定的租户取模型和工具开关；只有新会话才用请求里的 siteKey（控制器已核对过两者一致）
     const tenantKey = this.sessions.get(sessionId)?.tenantKey || String(body?.siteKey || '').trim() || null;
@@ -172,13 +194,14 @@ export class ChatService {
       ? this.resolveHandoffRelease(sessionId, preferAi)
       : null;
     if (release) {
-      this.sessions.releaseToBot(sessionId, release.reason);
+      this.sessions.releaseToBot(sessionId, release.reason, receipt);
       storedHistory = this.sessions.setConversation(
         sessionId,
         this.sessions.appendMessages(
           storedHistory,
           this.sessions.createMessage({ role: 'assistant', actor: 'system', content: release.notice })
-        )
+        ),
+        receipt
       );
       history = storedHistory.slice(-LIMITS.MAX_AI_HISTORY);
       this.sessionTicket.notify(sessionId);
@@ -187,7 +210,7 @@ export class ChatService {
     if (this.sessions.isHumanAssigned(sessionId)) {
       const activeTicket = this.tickets.getLatestForSession(sessionId);
       const assignedName = this.sessions.get(sessionId)?.assignedAgentName || '人工客服';
-      // 接管期间 AI 让位，但不能让访客对着空气说话：按冷却间隔补一条状态提示
+      // 人工接待期间限制重复排队提示。
       const notice = this.sessions.canPostSystemNotice(sessionId, appConfig.handoffNoticeCooldownMs)
         ? this.sessions.createMessage({
             role: 'assistant',
@@ -216,8 +239,9 @@ export class ChatService {
         ticket: activeTicket,
         sources: [],
       };
-      this.sessions.setConversation(sessionId, nextHistory);
-      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, forceStatus: 'assigned', tenantKey });
+      this.sessions.setConversation(sessionId, nextHistory, receipt);
+      onReceived?.();
+      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, forceStatus: 'assigned', tenantKey }, receipt);
       this.sessionTicket.notify(sessionId);
       return {
         sessionId,
@@ -252,8 +276,9 @@ export class ChatService {
         this.sessions.createMessage({ role: 'user', actor: 'customer', content: message, attachments, clientMessageId }),
         this.sessions.createMessage({ role: 'assistant', actor: 'ai', content: smallTalk.reply })
       );
-      this.sessions.setConversation(sessionId, nextHistory);
-      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey });
+      this.sessions.setConversation(sessionId, nextHistory, receipt);
+      onReceived?.();
+      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey }, receipt);
       this.sessionTicket.notify(sessionId);
       return {
         sessionId,
@@ -270,20 +295,20 @@ export class ChatService {
     // 1. 访客明确要人工（转人工 / 找人工 …）：规则直接处理，不经过 Agent，保证一定能建跟进事项。
     // 2. 其余消息先给 Agent：只有它真的调用了工具才算接手；模型只回了文字、或第一步就失败，
     //    都交回下面的普通流程（FAQ 检索 + 人设 + 流式输出 + 转人工规则）。
-    const explicitHandoff = detectIntent(message) === 'human_handoff';
+    const route = detectIntent(message);
+    // 进度只能按导入的数据答复，模型、旧对话和演示工具均不能代查。
+    const lookup = !appConfig.demoBusinessData && route !== 'human_handoff' &&
+      (route === 'inquiry_status' || /项目进度|咨询进度|查询项目|进度查询/.test(message));
 
-    // 访客消息先落库，再去请求模型：
-    // - 工作台立刻能看到这条消息；
-    // - 回复生成期间会话已经「有历史」，同一会话的新请求必须出示访客令牌（A6）；
-    // - 回复写回时按最新历史追加（appendNow），不会用请求开始时的快照覆盖掉
-    //   期间新增的消息（A5：并发消息 / 客服插话丢失）。
+    // 先记入会话，断线后可以凭原令牌找回这条消息。保存结果在最终响应里返回。
     this.appendNow(
-      sessionId,
+      sessionId, receipt,
       this.sessions.createMessage({ role: 'user', actor: 'customer', content: message, attachments, clientMessageId })
     );
+    onReceived?.();
 
-    if (message && !explicitHandoff) {
-      const agentTurn = await this.agent.handleUtterance({ message, sessionId, tenantKey, modelId: tenantModelId, history, signal });
+    if (message && route !== 'human_handoff' && !lookup) {
+      const agentTurn = await this.agent.handleUtterance({ message, sessionId, tenantKey, modelId: tenantModelId, history, signal, receipt });
       takeover.throwIfAborted();
       if (agentTurn?.handled) {
         const assistant = this.sessions.createMessage({
@@ -293,8 +318,8 @@ export class ChatService {
           agentAction: agentTurn.action,
           agentTrace: agentTurn.traces,
         });
-        const nextHistory = this.appendNow(sessionId, assistant);
-        const ticket = agentTurn.handoff ? this.tickets.getLatestForSession(sessionId) : null;
+        const nextHistory = this.appendNow(sessionId, receipt, assistant);
+        const ticket = agentTurn.ticket;
         const workflow: Workflow = {
           ai: { provider: this.ai.provider, model: this.ai.getActiveModel(), used: false, fallback: agentTurn.degraded, error: null },
           intent: agentTurn.handoff ? 'human_handoff' : 'agent_tool',
@@ -308,15 +333,15 @@ export class ChatService {
         this.sessions.upsertSession({
           sessionId, message, workflow, profile, visitor, tenantKey,
           ...(agentTurn.handoff ? { forceStatus: 'waiting_human' as const } : {}),
-        });
+        }, receipt);
         this.sessionTicket.notify(sessionId);
         return { sessionId, reply: agentTurn.reply, session: this.sessions.get(sessionId)!, messages: nextHistory, ...workflow };
       }
     }
     const conn = this.ai.connectionFor(tenantModelId);
-    const matchedFaqs = this.knowledge.searchFaqs(message);
+    const matchedFaqs = lookup ? [] : this.knowledge.searchFaqs(message);
     const inquiry = this.knowledge.findInquiry(message);
-    const intent = detectIntent(message, matchedFaqs);
+    const intent = lookup ? 'inquiry_status' : detectIntent(message, matchedFaqs);
     const sentiment = detectSentiment(message);
     const handoff = shouldHandoff(
       message,
@@ -327,7 +352,7 @@ export class ChatService {
       this.ai.isAvailableFor(tenantModelId)
     );
     const ticket = handoff.needHuman
-      ? this.tickets.create({ sessionId, message, intent, reason: handoff.reason, inquiry })
+      ? this.tickets.create({ sessionId, message, intent, reason: handoff.reason, inquiry }, receipt)
       : null;
 
     // AI 回复前先推一次：让工作台立即看到新会话/最新消息，不必等 AI 全部生成完
@@ -337,7 +362,7 @@ export class ChatService {
         ai: { provider: conn.provider, model: conn.model, used: false, fallback: false, error: null },
         intent, sentiment, needHuman: handoff.needHuman, reason: handoff.reason, inquiry, ticket, sources: [],
       },
-    });
+    }, receipt);
     this.sessionTicket.notify(sessionId);
 
     const replyResult = await this.ai.buildReply(
@@ -348,7 +373,7 @@ export class ChatService {
     takeover.throwIfAborted();
     const reply = replyResult.text;
     const nextHistory = this.appendNow(
-      sessionId,
+      sessionId, receipt,
       this.sessions.createMessage({ role: 'assistant', actor: 'ai', content: reply })
     );
     const workflow: Workflow = {
@@ -365,7 +390,7 @@ export class ChatService {
         score: Number(faq.score.toFixed(2)),
       })),
     };
-    this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey });
+    this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey }, receipt);
     this.sessionTicket.notify(sessionId);
     return {
       sessionId,
@@ -378,6 +403,16 @@ export class ChatService {
 
   /** 访客确认或取消待执行的工具。调用方已经核过访客令牌和租户。 */
   async decideAgentAction(body: { sessionId: string; actionId: string; decision: 'confirm' | 'cancel'; siteKey?: string | null }) {
+    const receipt = createWriteReceipt();
+    const result = await this.processAction(body, receipt);
+    const original = result.messages.find(m => m.agentAction?.id === body.actionId);
+    return { ...result, ...await this.confirmWrites(receipt, original) };
+  }
+
+  private async processAction(
+    body: { sessionId: string; actionId: string; decision: 'confirm' | 'cancel'; siteKey?: string | null },
+    receipt: WriteReceipt
+  ) {
     const sessionId = String(body.sessionId || '');
     await this.sessions.loadDetail(sessionId);
     const storedCard = this.sessions.getMessages(sessionId).find((message) => message.agentAction?.id === body.actionId)?.agentAction;
@@ -394,6 +429,7 @@ export class ChatService {
     // 工具开关按会话自己的租户判断，不按请求里的 siteKey
     const tenantKey = this.sessions.get(sessionId)?.tenantKey || String(body.siteKey || '').trim() || null;
     const turn = await this.agent.decide({
+      receipt,
       sessionId,
       actionId: body.actionId,
       decision: body.decision,
@@ -426,7 +462,7 @@ export class ChatService {
     ));
     // 工具执行期间客服可能接管或结案。保留操作回执，不改归属或插入自动回复。
     if (paused()) {
-      this.sessions.setConversation(sessionId, history);
+      this.sessions.setConversation(sessionId, history, receipt);
       this.sessionTicket.notify(sessionId);
       return { sessionId, reply: '', action: turn.action, session: this.sessions.get(sessionId)!, messages: history };
     }
@@ -439,7 +475,7 @@ export class ChatService {
         agentTrace: turn.traces,
       }),
     );
-    this.sessions.setConversation(sessionId, nextHistory);
+    this.sessions.setConversation(sessionId, nextHistory, receipt);
     const session = this.sessions.get(sessionId);
     if (session) {
       this.sessions.upsertSession({
@@ -456,7 +492,7 @@ export class ChatService {
           sources: [],
         },
         ...(turn.handoff ? { forceStatus: 'waiting_human' as const } : {}),
-      });
+      }, receipt);
     }
     this.sessionTicket.notify(sessionId);
     return { sessionId, reply: turn.reply, action: turn.action, session: this.sessions.get(sessionId)!, messages: nextHistory };

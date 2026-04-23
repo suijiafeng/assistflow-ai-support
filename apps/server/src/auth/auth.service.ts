@@ -14,6 +14,7 @@ import {
   verifySseTicket,
   type AgentRole,
 } from './jwt.js';
+import { initializeAdmin } from './initial-admin.js';
 import { signVisitorToken, verifyVisitorToken } from './visitor-token.js';
 
 export interface AgentAccount {
@@ -55,7 +56,7 @@ const DEMO_PASSWORD = '123456';
 
 /**
  * 本地开发（NODE_ENV 不是 production）始终允许演示口令。
- * 生产环境只有显式 ALLOW_DEMO_CREDENTIALS=true/1/yes/on 才允许，便于一次性引导后关掉。
+ * 仅在隔离的演示环境使用 ALLOW_DEMO_CREDENTIALS。
  */
 function demoCredentialsAllowed(): boolean {
   if (process.env.NODE_ENV !== 'production') return true;
@@ -111,17 +112,20 @@ export class AuthService implements OnModuleInit {
   }
 
   async onModuleInit() {
-    this.accounts = JSON.parse(
-      await fs.readFile(path.join(this.dataDir, 'agents.json'), 'utf8')
-    );
+    const file = path.join(this.dataDir, 'agents.json');
+    const initialPassword = process.env.ASSISTFLOW_INITIAL_ADMIN_PASSWORD;
+    if (process.env.NODE_ENV === 'production' && !demoCredentialsAllowed() && initialPassword) {
+      await initializeAdmin(file, initialPassword);
+    }
+    this.accounts = JSON.parse(await fs.readFile(file, 'utf8'));
     if (process.env.NODE_ENV === 'production') {
       const weak = this.accounts.filter((a) => verifyPassword(DEMO_PASSWORD, a.salt, a.passwordHash));
       if (weak.length) {
         const ids = weak.map((a) => a.id).join(', ');
-        this.logger.error(
+        this.logger.warn(
           demoCredentialsAllowed()
-            ? `ALLOW_DEMO_CREDENTIALS 已开启，${weak.length} 个账号仍使用已公开的演示口令（${DEMO_PASSWORD}）：${ids}。引导完成后请修改密码并关闭该开关。`
-            : `已拒绝 ${weak.length} 个使用已公开演示口令（${DEMO_PASSWORD}）的账号登录：${ids}。生产环境请更换 data/agents.json 的口令；仅在一次性引导时设置 ALLOW_DEMO_CREDENTIALS=true。`
+            ? `ALLOW_DEMO_CREDENTIALS 已开启，${weak.length} 个账号仍使用演示口令：${ids}。请勿用于生产。`
+            : `已拒绝 ${weak.length} 个使用演示口令的账号登录：${ids}。原厂账号可通过 ASSISTFLOW_INITIAL_ADMIN_PASSWORD 初始化管理员。`
         );
       }
     }

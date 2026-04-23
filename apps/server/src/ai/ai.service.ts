@@ -173,6 +173,7 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       },
     };
 
+    if (intent === 'human_handoff' || (!appConfig.demoBusinessData && intent === 'inquiry_status')) return fallbackResult;
     const activeClient = appConfig.aiFeatureEnabled ? this.clientFor(conn) : null;
 
     if (!activeClient) {
@@ -325,7 +326,8 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
             title: inquiry.title,
           })
         : '';
-      return `好的，收到！${ticketText}${inquiryText}${REPLY_TEMPLATES.handoffSuffix}`;
+      const text = `${ticketText}${inquiryText}${REPLY_TEMPLATES.handoffSuffix}`.trim();
+      return text || (ticket ? `工单号 ${ticket.id}。请在这里等客服回复。` : '请在这里等客服回复。');
     }
 
     if (inquiry) {
@@ -339,6 +341,9 @@ export class AiService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    if (!appConfig.demoBusinessData && intent === 'inquiry_status') {
+      return '没有查到可公开的项目进度。请核对项目编号，或回复“转人工”请客服帮你查询。';
+    }
     return matchedFaqs[0]?.answer || pickFallbackScript(intent, message);
   }
 }

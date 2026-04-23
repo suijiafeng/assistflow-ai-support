@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { ConflictException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import type { Tenant, TenantStats } from '@assistflow/shared';
+import { appConfig } from '../config.js';
 import { StoreService } from '../store/store.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 
@@ -9,7 +10,7 @@ const MAX_NAME_LENGTH = 60;
 const MAX_REMARK_LENGTH = 120;
 const MAX_DOMAIN_LENGTH = 100;
 
-export const AGENT_TOOL_NAMES = [
+const TOOL_NAMES = [
   'query_order',
   'query_logistics',
   'create_ticket',
@@ -17,6 +18,10 @@ export const AGENT_TOOL_NAMES = [
   'request_refund',
   'transfer_human',
 ] as const;
+
+// 订单、退款、地址和物流只接了演示适配器。租户开关不能覆盖部署限制。
+export const AGENT_TOOL_NAMES: readonly string[] = appConfig.demoBusinessData
+  ? TOOL_NAMES : ['create_ticket', 'transfer_human'];
 
 export function normalizeAgentTools(raw: unknown): Record<string, boolean> {
   const source = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
@@ -79,7 +84,7 @@ export class WidgetKeysService implements OnModuleInit {
         this.keys.set(key.key, key);
       }
     }
-    if (this.keys.size === 0) {
+    if (appConfig.demoEnabled && this.keys.size === 0) {
       const now = new Date().toISOString();
       const seed: Tenant = {
         id: 'tn_846ad88eee',

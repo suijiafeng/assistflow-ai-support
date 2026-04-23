@@ -45,7 +45,7 @@ function summarizeToolData(content: string): string {
   try {
     const data = JSON.parse(content.slice(jsonStart));
     if (data.error === 'forbidden') return '这张订单不属于当前访客，我不能查。';
-    if (data.error === 'disabled') return '这个工具当前租户没有打开。';
+    if (data.error === 'disabled') return '这里暂时不能办理这项业务。需要客服协助，请回复“转人工”。';
     if (data.error === 'not_found') return '没有找到这张订单。';
     if (data.pendingActionId) return '这件事要你确认后我才会办。';
     if (data.order) return `演示数据：订单 ${data.order.id} 状态是${data.order.status}。`;

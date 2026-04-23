@@ -252,6 +252,7 @@ export interface Metrics {
 
 /** POST /api/chat 响应（workflow 字段平铺进响应体） */
 export interface ChatResponse extends Workflow {
+  saveWarning?: 'failed' | 'pending';
   sessionId: string;
   reply: string;
   handledByAgent?: boolean;

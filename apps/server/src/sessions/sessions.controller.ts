@@ -25,6 +25,7 @@ import { toVisitorPayload } from './visitor-view.js';
 import { SessionTicketService } from '../workflow/session-ticket.service.js';
 import { SessionsService } from './sessions.service.js';
 import { AgentAuditService } from '../agent/audit.js';
+import { createWriteReceipt, saveWarning } from '../store/store.js';
 
 @Controller('api/sessions')
 export class SessionsController {
@@ -84,8 +85,10 @@ export class SessionsController {
   @Get(':sessionId')
   async getSession(@Param('sessionId') sessionId: string, @Req() req: any) {
     const { agent } = req.sessionAccess as SessionAccess;
-    const { session, messages } = await this.sessions.loadDetail(sessionId);
+    const { messages } = await this.sessions.loadDetail(sessionId);
+    const session = this.sessions.get(sessionId);
     if (!session) throw new NotFoundException({ error: 'session not found' });
+    if (agent) this.assertOwnerOrUnassigned(session, agent);
     const payload = { session, messages };
     return agent ? payload : toVisitorPayload(payload);
   }
@@ -148,7 +151,8 @@ export class SessionsController {
         metrics: this.metrics.buildMetrics(),
       };
     }
-    const resolvedTickets = this.workflow.resolveSessionTickets(sessionId, resolution);
+    const receipt = createWriteReceipt();
+    const resolvedTickets = this.workflow.resolveSessionTickets(sessionId, resolution, receipt);
     const updatedSession: Session = {
       ...session,
       status: 'closed',
@@ -165,11 +169,12 @@ export class SessionsController {
       resolvedAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    this.sessions.setSession(updatedSession);
+    this.sessions.setSession(updatedSession, receipt);
     this.workflow.notify(sessionId);
     return {
       session: updatedSession,
       tickets: resolvedTickets,
+      saveWarning: await saveWarning(receipt),
       metrics: this.metrics.buildMetrics(),
     };
   }
@@ -211,7 +216,8 @@ export class SessionsController {
         attachments,
       })
     );
-    const linkedTicket = this.workflow.advanceTicketOnFirstReply(sessionId);
+    const receipt = createWriteReceipt();
+    const linkedTicket = this.workflow.advanceTicketOnFirstReply(sessionId, receipt);
     const updatedSession: Session = {
       ...session,
       status: 'assigned',
@@ -229,10 +235,10 @@ export class SessionsController {
         : session.workflow,
       updatedAt: new Date().toISOString(),
     };
-    this.sessions.setConversation(sessionId, nextMessages);
-    this.sessions.setSession(updatedSession);
+    this.sessions.setConversation(sessionId, nextMessages, receipt);
+    this.sessions.setSession(updatedSession, receipt);
     this.workflow.notify(sessionId);
-    return { session: updatedSession, messages: nextMessages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION) };
+    return { session: updatedSession, messages: nextMessages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION), saveWarning: await saveWarning(receipt) };
   }
 
   @UseGuards(AgentAuthGuard)

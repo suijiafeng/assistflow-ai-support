@@ -32,10 +32,7 @@ export class ChatController {
     private readonly auth: AuthService
   ) {}
 
-  /**
-   * 随对话响应下发访客令牌：会话就是在这一刻建立的，这里是唯一能自然签发的时机。
-   * 每次都重新签发 = 顺带续期，活跃访客不会因为 TTL 到期丢掉自己的历史。
-   */
+  /** 最终响应续签访客令牌，流式首条消息另含提前恢复凭据。 */
   private withVisitorToken<T>(result: T): any {
     // handleChat 也可能返回 { error } 这种没有 sessionId 的形状（如租户校验失败），
     // 那种情况下不签发令牌——没有会话就没有要保护的东西
@@ -50,7 +47,7 @@ export class ChatController {
   @Throttle({ chat: { ttl: 60000, limit: 20 } })
   @Post()
   async chatHandler(@Body() body: any, @Req() req: Request) {
-    this.assertHasContent(body);
+    body = this.validateContent(body);
     this.assertValidSiteKey(body, req);
     // 同一会话串行处理；令牌校验也放进锁里，避免「第一条还在生成、会话看起来还没历史」
     // 的窗口期里，不带令牌的第二条请求混进来（A6）
@@ -102,7 +99,7 @@ export class ChatController {
   @Throttle({ chat: { ttl: 60000, limit: 20 } })
   @Post('stream')
   async chatStream(@Body() body: any, @Res() res: Response, @Req() req: Request) {
-    this.assertHasContent(body);
+    body = this.validateContent(body);
     this.assertValidSiteKey(body, req);
     return this.chat.runExclusive(this.sessionIdOf(body), () => this.streamLocked(body, res, req));
   }
@@ -114,7 +111,7 @@ export class ChatController {
 
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'private, no-store, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
@@ -135,7 +132,11 @@ export class ChatController {
         body,
         (delta) => emit('delta', { text: delta }),
         this.clientMeta(req),
-        abort.signal
+        abort.signal,
+        req.headers['x-visitor-token'] ? undefined : () => {
+          const sessionId = this.sessionIdOf(body);
+          emit('received', { sessionId, visitorToken: this.auth.issueVisitorToken(sessionId) });
+        }
       );
       emit('done', this.withVisitorToken(result));
     } catch (error: any) {
@@ -172,7 +173,7 @@ export class ChatController {
    */
   private async assertMayWriteSession(body: any, req: Request) {
     const sessionId = String(body?.sessionId || 'default');
-    if (!(await this.chat.sessionHasHistory(sessionId))) return;
+    if (!(await this.chat.sessionExists(sessionId))) return;
     const token = req.headers['x-visitor-token'] as string | undefined;
     if (this.auth.verifyVisitorToken(token, sessionId)) return;
     if (process.env.ALLOW_ANON_SESSION_READ === 'true') return;
@@ -200,9 +201,8 @@ export class ChatController {
     }
   }
 
-  private assertHasContent(body: any) {
+  private validateContent(body: any) {
     const message = String(body?.message || '').trim();
-    // 按服务端真正会保存的附件计数，避免 [{}] 这类空壳附件绕过「必须有内容」的校验
     const attachments = normalizeAttachments(body?.attachments);
     if (!message && attachments.length === 0) {
       throw new BadRequestException({ error: 'message or attachments required' });
@@ -210,6 +210,7 @@ export class ChatController {
     if (message.length > MAX_MESSAGE_LENGTH) {
       throw new BadRequestException({ error: `message too long (max ${MAX_MESSAGE_LENGTH} characters)` });
     }
+    return { ...body, message, attachments };
   }
 
   private assertValidSiteKey(body: any, req: Request) {

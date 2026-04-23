@@ -60,15 +60,40 @@ export interface StoreStats {
   lastError: string | null;
 }
 
+export interface WriteReceipt {
+  failed: boolean;
+  writes: Promise<void>[];
+}
+
+export function createWriteReceipt(): WriteReceipt {
+  return { failed: false, writes: [] };
+}
+
+// 操作已在内存中生效并可能已推送。回执只说明这次写库的结果，不触发重放。
+export async function saveWarning(receipt: WriteReceipt, waitMs = 1500): Promise<'failed' | 'pending' | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const completed = await Promise.race([
+      Promise.all(receipt.writes).then(() => true),
+      new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), waitMs); }),
+    ]);
+    return receipt.failed ? 'failed' : completed ? undefined : 'pending';
+  } catch {
+    return 'failed';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface Store {
   enabled: boolean;
   init(): Promise<void>;
   loadAll(): Promise<PersistedData>;
-  saveSession(session: Session): Promise<void>;
+  saveSession(session: Session, receipt?: WriteReceipt): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
-  saveConversation(sessionId: string, messages: Message[]): Promise<void>;
+  saveConversation(sessionId: string, messages: Message[], receipt?: WriteReceipt): Promise<void>;
   deleteConversation(sessionId: string): Promise<void>;
-  saveTicket(ticket: Ticket): Promise<void>;
+  saveTicket(ticket: Ticket, receipt?: WriteReceipt): Promise<void>;
   deleteTicket(ticketId: string): Promise<void>;
   saveWidgetKey(key: WidgetKey): Promise<void>;
   deleteWidgetKey(key: string): Promise<void>;
@@ -137,6 +162,7 @@ const DRIVERS: Record<StoreDriver, (opt: CreateStoreOptions) => Store> = {
     if (!cs.trim()) throw new Error('postgres 驱动需要 DATABASE_URL');
     const pool = new Pool({
       connectionString: cs,
+      connectionTimeoutMillis: 10000,
       ssl: shouldUseSsl(cs) ? { rejectUnauthorized: false } : false,
       max: 4,
     });
@@ -154,6 +180,7 @@ function resolveDriver(opt: CreateStoreOptions): StoreDriver {
   if (opt.driver) return opt.driver;
   const env = (process.env.DB_DRIVER || '').trim().toLowerCase();
   if (env === 'sqlite' || env === 'postgres' || env === 'memory') return env;
+  if (env) throw new Error('DB_DRIVER 只能设置为 sqlite、postgres 或 memory');
   if (opt.pool) return 'postgres';
   if (opt.connectionString === null) return 'memory';
   if (opt.connectionString && String(opt.connectionString).trim()) return 'postgres';
@@ -187,10 +214,11 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
   }
 
   // 写穿透失败不应让请求崩溃：兜底记录并计入健康状态（不再静默）。
-  function fireAndForget(promise: Promise<unknown>, label: string): Promise<void> {
+  function fireAndForget(promise: Promise<unknown>, label: string, receipt?: WriteReceipt): Promise<void> {
     return Promise.resolve(promise)
       .then(() => undefined)
       .catch((error) => {
+        if (receipt) receipt.failed = true;
         stats.writeErrors += 1;
         stats.lastError = `${label}: ${error?.message || error}`;
         console.error(`[store] ${label} 持久化失败：${error?.message || error}`);
@@ -242,7 +270,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
         )`);
     },
 
-    // 分批建立消息索引，长会话只在需要时读回。
+    // 启动时一次性载入内存。tickets/widget_keys 按 updated_at 升序，保持与内存数组的插入顺序近似。
     async loadAll() {
       const [sessionsRes, ticketsRes, widgetKeysRes] = await Promise.all([
         pool.query('SELECT session_id, data FROM sessions'),
@@ -271,29 +299,29 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
       };
     },
 
-    saveSession(session) {
+    saveSession(session, receipt) {
       if (!session?.sessionId) return Promise.resolve();
       return fireAndForget(
-        pool.query(
+        orderedQuery(`session:${session.sessionId}`,
           `INSERT INTO sessions (session_id, data, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (session_id)
            DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
           [session.sessionId, JSON.stringify(session)]
         ),
-        `session ${session.sessionId}`
+        `session ${session.sessionId}`, receipt
       );
     },
 
     deleteSession(sessionId) {
       if (!sessionId) return Promise.resolve();
       return fireAndForget(
-        pool.query('DELETE FROM sessions WHERE session_id = $1', [sessionId]),
+        orderedQuery(`session:${sessionId}`, 'DELETE FROM sessions WHERE session_id = $1', [sessionId]),
         `delete session ${sessionId}`
       );
     },
 
-    saveConversation(sessionId, messages) {
+    saveConversation(sessionId, messages, receipt) {
       if (!sessionId) return Promise.resolve();
       return fireAndForget(
         orderedQuery(`conversation:${sessionId}`,
@@ -303,7 +331,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
            DO UPDATE SET messages = EXCLUDED.messages, updated_at = now()`,
           [sessionId, JSON.stringify(messages)]
         ),
-        `conversation ${sessionId}`
+        `conversation ${sessionId}`, receipt
       );
     },
 
@@ -315,24 +343,24 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
       );
     },
 
-    saveTicket(ticket) {
+    saveTicket(ticket, receipt) {
       if (!ticket?.id) return Promise.resolve();
       return fireAndForget(
-        pool.query(
+        orderedQuery(`ticket:${ticket.id}`,
           `INSERT INTO tickets (id, data, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (id)
            DO UPDATE SET data = EXCLUDED.data, updated_at = now()`,
           [ticket.id, JSON.stringify(ticket)]
         ),
-        `ticket ${ticket.id}`
+        `ticket ${ticket.id}`, receipt
       );
     },
 
     deleteTicket(ticketId) {
       if (!ticketId) return Promise.resolve();
       return fireAndForget(
-        pool.query('DELETE FROM tickets WHERE id = $1', [ticketId]),
+        orderedQuery(`ticket:${ticketId}`, 'DELETE FROM tickets WHERE id = $1', [ticketId]),
         `delete ticket ${ticketId}`
       );
     },
@@ -340,7 +368,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     saveWidgetKey(key) {
       if (!key?.key) return Promise.resolve();
       return fireAndForget(
-        pool.query(
+        orderedQuery(`widget:${key.key}`,
           `INSERT INTO widget_keys (key, data, updated_at)
            VALUES ($1, $2, now())
            ON CONFLICT (key)
@@ -354,7 +382,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     deleteWidgetKey(key) {
       if (!key) return Promise.resolve();
       return fireAndForget(
-        pool.query('DELETE FROM widget_keys WHERE key = $1', [key]),
+        orderedQuery(`widget:${key}`, 'DELETE FROM widget_keys WHERE key = $1', [key]),
         `delete widget key ${key}`
       );
     },
@@ -380,6 +408,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
     },
 
     async getSession(sessionId) {
+      await pending.get(`session:${sessionId}`);
       const res = await pool.query('SELECT data FROM sessions WHERE session_id = $1', [sessionId]);
       return res.rows[0]?.data ?? null;
     },
@@ -389,6 +418,7 @@ function createPgStore(pool: pg.Pool, ownsPool: boolean): Store {
       return res.rows[0]?.messages ?? null;
     },
     async getTicket(ticketId) {
+      await pending.get(`ticket:${ticketId}`);
       const res = await pool.query('SELECT data FROM tickets WHERE id = $1', [ticketId]);
       return res.rows[0]?.data ?? null;
     },
@@ -440,10 +470,11 @@ function createSqliteStore(dbPath: string): Store {
 
   const stats: StoreStats = { writeErrors: 0, lastError: null };
   // SQLite 同步写入：safe 返回时数据已落盘。失败计入健康状态（不再静默）。
-  function safe(label: string, fn: () => void): Promise<void> {
+  function safe(label: string, fn: () => void, receipt?: WriteReceipt): Promise<void> {
     try {
       fn();
     } catch (error: any) {
+      if (receipt) receipt.failed = true;
       stats.writeErrors += 1;
       stats.lastError = `${label}: ${error?.message || error}`;
       console.error(`[store] ${label} 持久化失败：${error?.message || error}`);
@@ -497,7 +528,7 @@ function createSqliteStore(dbPath: string): Store {
       return { sessions, ...history.snapshot, tickets, widgetKeys };
     },
 
-    saveSession(session) {
+    saveSession(session, receipt) {
       if (!session?.sessionId) return Promise.resolve();
       return safe(`session ${session.sessionId}`, () =>
         db
@@ -505,7 +536,7 @@ function createSqliteStore(dbPath: string): Store {
             `INSERT INTO sessions (session_id, data, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(session_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
           )
-          .run(session.sessionId, JSON.stringify(session), Date.now())
+          .run(session.sessionId, JSON.stringify(session), Date.now()), receipt
       );
     },
 
@@ -516,7 +547,7 @@ function createSqliteStore(dbPath: string): Store {
       );
     },
 
-    saveConversation(sessionId, messages) {
+    saveConversation(sessionId, messages, receipt) {
       if (!sessionId) return Promise.resolve();
       return safe(`conversation ${sessionId}`, () =>
         db
@@ -524,7 +555,7 @@ function createSqliteStore(dbPath: string): Store {
             `INSERT INTO conversations (session_id, messages, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(session_id) DO UPDATE SET messages = excluded.messages, updated_at = excluded.updated_at`
           )
-          .run(sessionId, JSON.stringify(messages), Date.now())
+          .run(sessionId, JSON.stringify(messages), Date.now()), receipt
       );
     },
 
@@ -535,7 +566,7 @@ function createSqliteStore(dbPath: string): Store {
       );
     },
 
-    saveTicket(ticket) {
+    saveTicket(ticket, receipt) {
       if (!ticket?.id) return Promise.resolve();
       return safe(`ticket ${ticket.id}`, () =>
         db
@@ -543,7 +574,7 @@ function createSqliteStore(dbPath: string): Store {
             `INSERT INTO tickets (id, data, updated_at) VALUES (?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`
           )
-          .run(ticket.id, JSON.stringify(ticket), Date.now())
+          .run(ticket.id, JSON.stringify(ticket), Date.now()), receipt
       );
     },
 

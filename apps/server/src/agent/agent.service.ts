@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { LIMITS } from '@assistflow/shared';
 import type { AgentActionCard, AgentTraceStep, Message, Ticket } from '@assistflow/shared';
 import { AiService } from '../ai/ai.service.js';
+import type { WriteReceipt } from '../store/store.js';
 import { TicketsService } from '../tickets/tickets.service.js';
-import { WidgetKeysService } from '../widget-keys/widget-keys.service.js';
+import { AGENT_TOOL_NAMES, WidgetKeysService } from '../widget-keys/widget-keys.service.js';
 import { AgentActionService } from './actions.js';
 import { AgentAuditService } from './audit.js';
 import { createBuiltinTools } from './builtin-tools.js';
@@ -38,7 +39,9 @@ export class AgentService {
     private readonly ai: AiService,
     private readonly widgetKeys?: WidgetKeysService,
   ) {
-    for (const tool of createBuiltinTools(this.commerce, this.tickets)) this.registry.register(tool);
+    for (const tool of createBuiltinTools(this.commerce, this.tickets)) {
+      if (AGENT_TOOL_NAMES.includes(tool.name)) this.registry.register(tool);
+    }
   }
 
   async handleUtterance(input: {
@@ -49,23 +52,41 @@ export class AgentService {
     /** 本条之前的对话，用来理解「那就改地址吧」这类承接上文的话 */
     history?: Message[];
     signal?: AbortSignal;
+    receipt?: WriteReceipt;
   }): Promise<AgentTurn | null> {
     this.applyTenantTools(input.tenantKey);
+    // 同轮可能先后建单和转人工，队列应关联本轮转人工的那张工单。
+    let created: Ticket | null = null;
+    let transferred: Ticket | null = null;
     const outcome = await runAgentLoop({
       message: input.message,
       history: toModelHistory(input.history),
       signal: input.signal,
       registry: this.registry,
       model: this.modelFor(input.modelId),
-      ctx: { sessionId: input.sessionId, tenantKey: input.tenantKey, message: input.message },
+      ctx: {
+        sessionId: input.sessionId, tenantKey: input.tenantKey, message: input.message,
+        receipt: input.receipt,
+        onTicket(ticket, handoff) {
+          if (handoff) transferred = ticket;
+          else created = ticket;
+        },
+      },
       actions: this.actions,
       audit: this.audit,
     });
     if (!outcome.handled) return null;
-    return this.toTurn(outcome);
+    return this.toTurn(outcome, transferred ?? created);
   }
 
-  async decide(input: { sessionId: string; actionId: string; decision: 'confirm' | 'cancel'; tenantKey: string | null; message: string }): Promise<AgentTurn> {
+  async decide(input: {
+    sessionId: string;
+    actionId: string;
+    decision: 'confirm' | 'cancel';
+    tenantKey: string | null;
+    message: string;
+    receipt?: WriteReceipt;
+  }): Promise<AgentTurn> {
     this.applyTenantTools(input.tenantKey);
     const action = this.actions.get(input.actionId);
     if (!action || action.sessionId !== input.sessionId) {
@@ -89,12 +110,17 @@ export class AgentService {
       return { handled: true, reply: '这个工具已经不可用。', traces: [], action: { ...action, status: 'failed' }, handoff: false, ticket: null, degraded: true };
     }
     try {
-      const result = await tool.execute(action.args, { sessionId: input.sessionId, tenantKey: input.tenantKey, message: input.message });
+      let ticket: Ticket | null = null;
+      const result = await tool.execute(action.args, {
+        sessionId: input.sessionId, tenantKey: input.tenantKey, message: input.message,
+        receipt: input.receipt,
+        onTicket(value) { ticket = value; },
+      });
       const status = result.ok ? 'done' : 'failed';
       const marked = this.actions.mark(action.id, status)!;
       const trace: AgentTraceStep = { tool: action.tool, status: result.status, summary: result.summary, durationMs: Date.now() - started, demo: result.demo };
       this.audit.record({ sessionId: input.sessionId, tenantKey: input.tenantKey, tool: action.tool, argsSummary: '访客已确认', status: result.status, durationMs: trace.durationMs, demo: result.demo });
-      return { handled: true, reply: result.summary, traces: [trace], action: marked, handoff: Boolean(result.handoff), ticket: null, degraded: !result.ok };
+      return { handled: true, reply: result.summary, traces: [trace], action: marked, handoff: Boolean(result.handoff), ticket, degraded: !result.ok };
     } catch {
       this.actions.mark(action.id, 'failed');
       return { handled: true, reply: '确认后执行失败，订单没有改成。需要的话可以说「转人工」。', traces: [], action: { ...action, status: 'failed' }, handoff: false, ticket: null, degraded: true };
@@ -113,14 +139,16 @@ export class AgentService {
     return openAiToolClient(client, this.ai.connectionFor(modelId).model);
   }
 
-  private toTurn(outcome: LoopOutcome): AgentTurn {
+  private toTurn(outcome: LoopOutcome, ticket: Ticket | null): AgentTurn {
     return {
       handled: true,
-      reply: outcome.text,
+      reply: outcome.degraded && ticket
+        ? `${outcome.handoff ? '正在等待人工客服接入。' : ''}工单编号 ${ticket.id}，请保留编号，勿重复提交。`
+        : outcome.text,
       traces: outcome.traces,
       action: outcome.pending,
       handoff: outcome.handoff,
-      ticket: null,
+      ticket,
       degraded: outcome.degraded,
     };
   }

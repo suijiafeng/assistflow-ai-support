@@ -1,9 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import type { PersistedData, Store } from './store.js';
 import { createStore } from './store.js';
 
 @Injectable()
-export class StoreService implements OnModuleInit, OnModuleDestroy {
+export class StoreService implements OnModuleInit, OnApplicationBootstrap, OnModuleDestroy {
   private readonly logger = new Logger(StoreService.name);
   private store: Store = createStore();
   private persisted: PersistedData = { sessions: [], conversations: [], tickets: [], widgetKeys: [] };
@@ -33,22 +33,30 @@ export class StoreService implements OnModuleInit, OnModuleDestroy {
         );
       }
     } catch (error: any) {
+      await this.store.close().catch(() => this.logger.warn('关闭存储连接失败'));
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('持久化存储初始化失败，服务未启动。请检查数据库连接、权限和表结构。', { cause: error });
+      }
       this.logger.error(`初始化失败，降级为纯内存模式：${error?.message || error}`);
-      this.store = createStore({ connectionString: null });
+      this.store = createStore({ driver: 'memory' });
       this.persisted = { sessions: [], conversations: [], tickets: [], widgetKeys: [] };
     } finally {
       this.readyResolve();
     }
   }
 
+  onApplicationBootstrap() {
+    // 各服务已接收启动快照。释放这里的引用，消息被缓存淘汰后附件才可回收。
+    this.persisted = { sessions: [], conversations: [], tickets: [], widgetKeys: [] };
+  }
+
   async onModuleDestroy() {
     await this.store.close();
   }
 
-  saveSession = (session: Parameters<Store['saveSession']>[0]) => this.store.saveSession(session);
-  saveConversation = (id: string, messages: Parameters<Store['saveConversation']>[1]) =>
-    this.store.saveConversation(id, messages);
-  saveTicket = (ticket: Parameters<Store['saveTicket']>[0]) => this.store.saveTicket(ticket);
+  saveSession = (...args: Parameters<Store['saveSession']>) => this.store.saveSession(...args);
+  saveConversation = (...args: Parameters<Store['saveConversation']>) => this.store.saveConversation(...args);
+  saveTicket = (...args: Parameters<Store['saveTicket']>) => this.store.saveTicket(...args);
   saveWidgetKey = (key: Parameters<Store['saveWidgetKey']>[0]) => this.store.saveWidgetKey(key);
   deleteWidgetKey = (key: string) => this.store.deleteWidgetKey(key);
   saveAgentAudit = (entry: Parameters<Store['saveAgentAudit']>[0]) => this.store.saveAgentAudit(entry);

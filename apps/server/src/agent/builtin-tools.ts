@@ -66,7 +66,8 @@ export function createBuiltinTools(commerce: CommerceAdapter, tickets: TicketsSe
     },
     async execute(args, ctx) {
       const reason = String(args.reason);
-      const ticket = tickets.create({ sessionId: ctx.sessionId, message: ctx.message, intent: 'agent_tool', reason, inquiry: null });
+      const ticket = tickets.create({ sessionId: ctx.sessionId, message: ctx.message, intent: 'agent_tool', reason, inquiry: null }, ctx.receipt);
+      ctx.onTicket?.(ticket, false);
       return { ok: true, status: 'ok', demo: false, summary: `已建工单 ${ticket.id}`, data: { ticketId: ticket.id, status: ticket.status } };
     },
   };
@@ -123,7 +124,8 @@ export function createBuiltinTools(commerce: CommerceAdapter, tickets: TicketsSe
     },
     async execute(args, ctx) {
       const reason = String(args.reason || ctx.message || '访客通过工具要求转人工');
-      const ticket = tickets.create({ sessionId: ctx.sessionId, message: ctx.message, intent: 'human_handoff', reason, inquiry: null });
+      const ticket = tickets.create({ sessionId: ctx.sessionId, message: ctx.message, intent: 'human_handoff', reason, inquiry: null }, ctx.receipt);
+      ctx.onTicket?.(ticket, true);
       return { ok: true, status: 'ok', demo: false, handoff: true, summary: `已转人工，工单 ${ticket.id}`, data: { ticketId: ticket.id } };
     },
   };

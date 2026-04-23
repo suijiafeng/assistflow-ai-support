@@ -3,6 +3,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { LIMITS, TICKET_TRANSITIONS, isUrgentText } from '@assistflow/shared';
 import type { Inquiry, Ticket } from '@assistflow/shared';
 import { extractInquiryId } from '../rules/rules.js';
+import type { WriteReceipt } from '../store/store.js';
 import { StoreService } from '../store/store.service.js';
 
 @Injectable()
@@ -72,7 +73,7 @@ export class TicketsService implements OnModuleInit {
     intent: string;
     reason: string;
     inquiry: Inquiry | null;
-  }): Ticket {
+  }, receipt?: WriteReceipt): Ticket {
     const { sessionId, message, intent, reason, inquiry } = params;
     const inquiryId = inquiry?.id || extractInquiryId(message) || null;
     const set = this.ticketsBySession.get(sessionId);
@@ -87,7 +88,7 @@ export class TicketsService implements OnModuleInit {
       existingTicket.lastMessage = message;
       existingTicket.reason = reason;
       existingTicket.updatedAt = new Date().toISOString();
-      this.store.saveTicket(existingTicket);
+      this.save(existingTicket, receipt);
       return existingTicket;
     }
 
@@ -107,14 +108,23 @@ export class TicketsService implements OnModuleInit {
     };
 
     this.insertTicket(ticket);
-    while (this.tickets.length > LIMITS.MAX_TICKETS) this.evictOldest();
-    this.store.saveTicket(ticket);
+    // 列表、去重和会话结案共用这些索引。持久化模式下不能把在办工单挤出索引。
+    if (!this.store.enabled) {
+      while (this.tickets.length > LIMITS.MAX_TICKETS) this.evictOldest();
+    }
+    this.save(ticket, receipt);
     return ticket;
+  }
+
+  private save(ticket: Ticket, receipt?: WriteReceipt) {
+    const write = this.store.saveTicket(ticket, receipt);
+    receipt?.writes.push(write);
   }
 
   update(
     ticket: Ticket,
-    updates: { status?: string; priority?: string; resolution?: unknown } = {}
+    updates: { status?: string; priority?: string; resolution?: unknown } = {},
+    receipt?: WriteReceipt
   ): Ticket {
     const now = new Date().toISOString();
     if (updates.status) ticket.status = updates.status as Ticket['status'];
@@ -125,11 +135,11 @@ export class TicketsService implements OnModuleInit {
     ticket.updatedAt = now;
     if (ticket.status === 'processing' && !ticket.acceptedAt) ticket.acceptedAt = now;
     if (ticket.status === 'resolved') ticket.resolvedAt = ticket.resolvedAt || now;
-    this.store.saveTicket(ticket);
+    this.save(ticket, receipt);
     return ticket;
   }
 
-  addNote(ticket: Ticket, note: { agentId: string; agentName: string; text: string }): Ticket {
+  addNote(ticket: Ticket, note: { agentId: string; agentName: string; text: string }, receipt?: WriteReceipt): Ticket {
     const entry = {
       id: randomUUID(),
       agentId: note.agentId,
@@ -139,21 +149,21 @@ export class TicketsService implements OnModuleInit {
     };
     ticket.notes = [...(ticket.notes || []), entry].slice(-50);
     ticket.updatedAt = entry.createdAt;
-    this.store.saveTicket(ticket);
+    this.save(ticket, receipt);
     return ticket;
   }
 
-  moveOpenToProcessing(sessionId: string): Ticket | null {
+  moveOpenToProcessing(sessionId: string, receipt?: WriteReceipt): Ticket | null {
     const set = this.ticketsBySession.get(sessionId);
     const ticket = (set && [...set].find((item) => item.status === 'open')) ?? null;
     if (!ticket) return null;
-    return this.update(ticket, { status: 'processing' });
+    return this.update(ticket, { status: 'processing' }, receipt);
   }
 
-  resolveForSession(sessionId: string, resolution: string): Ticket[] {
+  resolveForSession(sessionId: string, resolution: string, receipt?: WriteReceipt): Ticket[] {
     const set = this.ticketsBySession.get(sessionId) ?? new Set<Ticket>();
     return [...set]
       .filter((ticket) => ticket.status !== 'resolved')
-      .map((ticket) => this.update(ticket, { status: 'resolved', resolution }));
+      .map((ticket) => this.update(ticket, { status: 'resolved', resolution }, receipt));
   }
 }

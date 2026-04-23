@@ -87,6 +87,7 @@ export function toVisitorChatResponse<T>(result: T): any {
     messages: Array.isArray(r.messages) ? r.messages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION).map(toVisitorMessage) : [],
   };
   if (r.visitorToken) out.visitorToken = r.visitorToken;
+  if (r.saveWarning === 'failed' || r.saveWarning === 'pending') out.saveWarning = r.saveWarning;
   if (r.action) out.action = toVisitorAction(r.action);
   if (r.alreadyHandled) out.alreadyHandled = true;
   if (r.handledByAgent) out.handledByAgent = true;

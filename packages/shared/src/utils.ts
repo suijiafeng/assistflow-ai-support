@@ -29,3 +29,25 @@ export function linkParts(text: string): LinkPart[] {
   if (last < text.length) parts.push({ link: false, value: text.slice(last) });
   return parts;
 }
+
+// 浏览器会拦截顶层 data: 导航。用图片元素预览附件，拦截新窗口时保留链接的下载行为。
+export function previewImage(dataUrl: string, name: string): boolean {
+  if (!dataUrl.startsWith('data:image/')) return false;
+  const preview = window.open('', '_blank');
+  if (!preview) return false;
+  preview.opener = null;
+  const doc = preview.document;
+  doc.title = name;
+  const image = doc.createElement('img');
+  image.alt = name;
+  image.src = dataUrl;
+  image.style.maxWidth = '100%';
+  image.style.cursor = 'zoom-in';
+  image.onclick = () => {
+    const fit = image.style.maxWidth === '100%';
+    image.style.maxWidth = fit ? 'none' : '100%';
+    image.style.cursor = fit ? 'zoom-out' : 'zoom-in';
+  };
+  doc.body.appendChild(image);
+  return true;
+}

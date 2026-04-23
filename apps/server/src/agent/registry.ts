@@ -1,3 +1,5 @@
+import type { Ticket } from '@assistflow/shared';
+import type { WriteReceipt } from '../store/store.js';
 import type { ToolSchema, ToolArgs } from './schema.js';
 import { validateArgs } from './schema.js';
 
@@ -7,6 +9,9 @@ export interface ToolContext {
   sessionId: string;
   tenantKey: string | null;
   message: string;
+  // 完整工单和写库回执只在服务端传递。模型只能看到 ToolOutcome.data 的公开字段。
+  receipt?: WriteReceipt;
+  onTicket?: (ticket: Ticket, handoff: boolean) => void;
 }
 
 export interface ToolOutcome {

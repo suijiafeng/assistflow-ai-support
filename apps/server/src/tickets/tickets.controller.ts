@@ -15,6 +15,7 @@ import { AgentAuthGuard } from '../auth/auth.guard.js';
 import type { AuthenticatedAgent } from '../auth/auth.service.js';
 import { MetricsService } from '../metrics/metrics.service.js';
 import { SessionTicketService } from '../workflow/session-ticket.service.js';
+import { createWriteReceipt, saveWarning } from '../store/store.js';
 import { TicketsService } from './tickets.service.js';
 
 @UseGuards(AgentAuthGuard)
@@ -29,17 +30,14 @@ export class TicketsController {
   @Get()
   listTickets(@Req() req: any) {
     const agent = req.agent as AuthenticatedAgent;
-    const all = this.tickets.list().map((t) => this.workflow.withOwner(t));
-    // 普通客服可见：自己的 + 未认领（池中）；管理员可见全部
-    const scoped =
-      agent.role === 'admin'
-        ? all
-        : all.filter((t) => t.ownerAgentId === agent.id || t.ownerAgentId == null);
-    return { tickets: scoped };
+    const tickets = this.tickets.list()
+      .filter(ticket => this.workflow.canOperate(ticket, agent))
+      .map(ticket => this.workflow.withOwner(ticket));
+    return { tickets };
   }
 
   @Post(':ticketId/notes')
-  addNote(@Param('ticketId') ticketId: string, @Body() body: any, @Req() req: any) {
+  async addNote(@Param('ticketId') ticketId: string, @Body() body: any, @Req() req: any) {
     const agent = req.agent as AuthenticatedAgent;
     const ticket = this.tickets.findById(ticketId);
     if (!ticket) {
@@ -50,8 +48,9 @@ export class TicketsController {
     if (!text) {
       throw new BadRequestException({ error: 'note text required' });
     }
-    const updated = this.tickets.addNote(ticket, { agentId: agent.id, agentName: agent.name, text });
-    return { ticket: this.workflow.withOwner(updated) };
+    const receipt = createWriteReceipt();
+    const updated = this.tickets.addNote(ticket, { agentId: agent.id, agentName: agent.name, text }, receipt);
+    return { ticket: this.workflow.withOwner(updated), saveWarning: await saveWarning(receipt) };
   }
 
   @Patch(':ticketId')
@@ -84,19 +83,21 @@ export class TicketsController {
       throw new BadRequestException({ error: 'invalid ticket priority' });
     }
 
+    const receipt = createWriteReceipt();
     const statusChanged = nextStatus !== ticket.status;
     const updatedTicket = this.tickets.update(ticket, {
       status: nextStatus,
       priority: nextPriority,
       resolution: body?.resolution,
-    });
-    const session = this.workflow.syncTicketToSession(updatedTicket, agent, statusChanged);
+    }, receipt);
+    const session = this.workflow.syncTicketToSession(updatedTicket, receipt, agent, statusChanged);
     this.workflow.notify(updatedTicket.sessionId);
 
     return {
       ticket: this.workflow.withOwner(updatedTicket),
       session,
       metrics: this.metrics.buildMetrics(),
+      saveWarning: await saveWarning(receipt),
     };
   }
 }

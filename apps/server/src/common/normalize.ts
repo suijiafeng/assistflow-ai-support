@@ -1,19 +1,41 @@
 import { randomUUID } from 'node:crypto';
+import { BadRequestException } from '@nestjs/common';
 import { LIMITS } from '@assistflow/shared';
 import type { Attachment, Profile, VisitorInfo } from '@assistflow/shared';
 
+function hasImageHeader(dataUrl: string): boolean {
+  const prefix = /^data:image\/(png|jpeg|gif|webp|bmp|avif);base64,/i.exec(dataUrl);
+  if (!prefix) return false;
+  const encoded = dataUrl.slice(prefix[0].length);
+  const bytes = Buffer.from(encoded, 'base64');
+  if (bytes.length < 12 || bytes.toString('base64') !== encoded) return false;
+  switch (prefix[1].toLowerCase()) {
+    case 'png': return bytes.toString('hex', 0, 8) === '89504e470d0a1a0a';
+    case 'jpeg': return bytes.toString('hex', 0, 3) === 'ffd8ff';
+    case 'gif': return /^GIF8[79]a$/.test(bytes.toString('latin1', 0, 6));
+    case 'webp': return bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP';
+    case 'bmp': return bytes.toString('latin1', 0, 2) === 'BM';
+    case 'avif': return /^ftypavi[fs]$/.test(bytes.toString('latin1', 4, 12));
+    default: return false;
+  }
+}
+
 export function normalizeAttachments(value: unknown): Attachment[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .filter((a) => a && typeof a.dataUrl === 'string' && a.dataUrl.startsWith('data:image/'))
-    .slice(0, LIMITS.MAX_ATTACHMENTS)
-    .filter((a) => a.dataUrl.length <= LIMITS.MAX_ATTACHMENT_BYTES)
-    .map((a) => ({
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > LIMITS.MAX_ATTACHMENTS) {
+    throw new BadRequestException({ error: `每条消息最多添加 ${LIMITS.MAX_ATTACHMENTS} 张图片` });
+  }
+  return value.map((a) => {
+    if (typeof a?.dataUrl !== 'string' || a.dataUrl.length > LIMITS.MAX_ATTACHMENT_BYTES || !hasImageHeader(a.dataUrl)) {
+      throw new BadRequestException({ error: '图片过大或格式不正确，请移除后重新选择' });
+    }
+    return {
       type: 'image' as const,
       id: typeof a.id === 'string' && a.id ? a.id.slice(0, 64) : randomUUID(),
-      dataUrl: a.dataUrl as string,
+      dataUrl: a.dataUrl,
       name: typeof a.name === 'string' ? a.name.slice(0, 80) : 'image',
-    }));
+    };
+  });
 }
 
 export function normalizeProfile(value: any = {}): Profile {

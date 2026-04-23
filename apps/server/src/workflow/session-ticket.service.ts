@@ -3,6 +3,7 @@ import type { Session, Ticket } from '@assistflow/shared';
 import type { AuthenticatedAgent } from '../auth/auth.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { SseService } from '../sse/sse.service.js';
+import type { WriteReceipt } from '../store/store.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 
 @Injectable()
@@ -22,12 +23,12 @@ export class SessionTicketService {
     return this.tickets.all.filter((t) => t.sessionId === sessionId && t.status === 'resolved');
   }
 
-  resolveSessionTickets(sessionId: string, resolution: string): Ticket[] {
-    return this.tickets.resolveForSession(sessionId, resolution);
+  resolveSessionTickets(sessionId: string, resolution: string, receipt?: WriteReceipt): Ticket[] {
+    return this.tickets.resolveForSession(sessionId, resolution, receipt);
   }
 
-  advanceTicketOnFirstReply(sessionId: string): Ticket | null {
-    return this.tickets.moveOpenToProcessing(sessionId);
+  advanceTicketOnFirstReply(sessionId: string, receipt?: WriteReceipt): Ticket | null {
+    return this.tickets.moveOpenToProcessing(sessionId, receipt);
   }
 
   withOwner(ticket: Ticket): Ticket {
@@ -39,10 +40,15 @@ export class SessionTicketService {
     };
   }
 
+  canOperate(ticket: Ticket, agent: AuthenticatedAgent): boolean {
+    if (agent.role === 'admin') return true;
+    // 找不到源会话时无法确认归属，不能把它当成公共工单。
+    const session = this.sessions.get(ticket.sessionId);
+    return !!session && (!session.assignedAgentId || session.assignedAgentId === agent.id);
+  }
+
   assertCanOperate(ticket: Ticket, agent: AuthenticatedAgent): void {
-    if (agent.role === 'admin') return;
-    const ownerId = this.sessions.get(ticket.sessionId)?.assignedAgentId ?? null;
-    if (ownerId !== null && ownerId !== agent.id) {
+    if (!this.canOperate(ticket, agent)) {
       throw new ForbiddenException({ error: 'ticket belongs to another agent' });
     }
   }
@@ -51,11 +57,11 @@ export class SessionTicketService {
     return this.sessions.ensureMessages(ticket.sessionId);
   }
 
-  syncTicketToSession(ticket: Ticket, agent: AuthenticatedAgent, statusChanged = true): Session | null {
+  syncTicketToSession(ticket: Ticket, receipt: WriteReceipt, agent: AuthenticatedAgent, statusChanged = true): Session | null {
     if (ticket.status === 'resolved') {
       const remaining = this.tickets.all.find(t => t.sessionId === ticket.sessionId && t.status !== 'resolved');
-      if (remaining) return this.sessions.syncFromTicket(remaining, agent, false);
+      if (remaining) return this.sessions.syncFromTicket(remaining, receipt, agent, false);
     }
-    return this.sessions.syncFromTicket(ticket, agent, statusChanged);
+    return this.sessions.syncFromTicket(ticket, receipt, agent, statusChanged);
   }
 }

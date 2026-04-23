@@ -127,7 +127,8 @@ export async function runAgentLoop(input: {
         text: '这次没能办完，我先按普通方式回复。需要的话可以说「转人工」。',
         traces,
         pending: null,
-        handoff: false,
+        // 前一步的转人工已执行，后续模型超时或断流不能撤销排队。
+        handoff,
         degraded: true,
       };
     }
