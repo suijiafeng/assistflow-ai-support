@@ -1,13 +1,10 @@
 import React, { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { previewImage } from '@assistflow/shared';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
 import Icon from '../ui/Icon.js';
 import { agentStatus, agentToolLabel } from '../ui/agentLabels.js';
 
-/**
- * 客服消息按真实发送者显示：当前登录客服自己发的显示为「我」；
- * 管理员插话、同事接手前的回复都写明是谁，例如「管理员 · 客服9527」。
- */
 function agentLabel(m: UiMessage): string {
   const name = m.agentName || m.agentId || '人工客服';
   return m.agentRole === 'admin' ? `管理员 · ${name}` : name;
@@ -52,14 +49,17 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
           {m.content && <RichText text={m.content} markdown={m.from !== 'customer'} />}
           {m.attachments?.length > 0 && (
             <div className="imgs">
-              {m.attachments.map((a, j) => (
-                <img
-                  key={j}
-                  src={a.dataUrl}
-                  alt={a.name || '图片附件'}
-                  width={160} height={120} loading="lazy"
-                  onClick={() => window.open(a.dataUrl, '_blank')}
-                />
+              {m.attachments.map((a) => (
+                <a
+                  key={a.id}
+                  className="image-link"
+                  href={a.dataUrl}
+                  download=""
+                  aria-label={`查看原图 ${a.name}`}
+                  onClick={(event) => { if (previewImage(a.dataUrl, a.name)) event.preventDefault(); }}
+                >
+                  <img src={a.dataUrl} alt={a.name || '图片附件'} width={160} height={120} loading="lazy" />
+                </a>
               ))}
             </div>
           )}

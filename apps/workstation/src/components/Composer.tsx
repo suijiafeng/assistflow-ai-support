@@ -11,38 +11,38 @@ import {
 import Icon from '../ui/Icon.js';
 import EmojiPicker from './EmojiPicker.js';
 
-// 客服常用语：按接待环节分组，覆盖开场→澄清→报价→跟进→收尾的完整链路。
-// 用「[]」标出需要客服自己替换的占位内容，避免直接发出去露馅。
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp', 'image/avif'];
+
 const CANNED_GROUPS: Array<{ label: string; items: string[] }> = [
   {
-    label: '开场接入',
+    label: '接待',
     items: [
-      '您好，我是客服[工号]，很高兴为您服务，请问有什么可以帮您？',
+      '您好，您想咨询什么问题？',
       '您好，看到您的留言了，我来跟进这个问题。',
       '不好意思让您久等了，我这就为您处理。',
     ],
   },
   {
-    label: '需求澄清',
+    label: '确认需求',
     items: [
-      '为了更准确地帮您评估，能否补充一下：项目类型、主要功能、期望上线时间？',
-      '我确认一下，您的意思是[复述需求]，对吗？',
+      '您想做什么项目？需要哪些功能，打算什么时候上线？',
+      '您现在最想先解决哪个问题？',
       '方便提供一下相关截图或链接吗？这样我能更快定位问题。',
     ],
   },
   {
     label: '报价与合作',
     items: [
-      '报价需要结合功能范围和周期来定，我先根据您的描述整理一份清单，稍后同步给您。',
-      '这个需求可以做，大致周期在[X]，具体排期我确认后回复您。',
-      '合作流程是：需求沟通 → 方案报价 → 确认排期 → 分阶段开发验收 → 交付维护。',
+      '我先整理一下功能清单，跟您确认范围和工期后再报价。',
+      '我先确认排期，再回复您预计的交付时间。',
+      '我们先确认需求和报价，再排期开发。每个阶段都可以验收，交付后也提供维护。',
     ],
   },
   {
     label: '处理与等待',
     items: [
       '收到，我先确认一下，请稍等。',
-      '这个问题我需要核实后回复您，预计[X 分钟/小时]内给您答复，麻烦您稍等。',
+      '我需要再核实一下，确认后在这里回复您，可以吗？',
       '感谢您的耐心等待，我这边还在确认，一有结果马上告诉您。',
     ],
   },
@@ -51,18 +51,18 @@ const CANNED_GROUPS: Array<{ label: string; items: string[] }> = [
     items: [
       '请留下您的称呼和联系方式，我们会尽快跟进。',
       '该问题已记录为跟进事项，会有专人与您联系。',
-      '这个问题需要[技术/商务]同事进一步确认，我先帮您转交，稍后由他跟您联系。',
+      '这个问题需要同事一起确认，我会把您刚才说的情况转给他。',
     ],
   },
   {
     label: '致歉与安抚',
     items: [
       '非常抱歉给您带来不便，我理解您的心情，这边马上帮您处理。',
-      '给您造成困扰实在不好意思，问题原因是[原因]，我们已经在处理了。',
+      '抱歉耽误了您的时间。我们正在查原因，有进展就通知您。',
     ],
   },
   {
-    label: '收尾结束',
+    label: '结束会话',
     items: [
       '问题都解决了吗？还有其他需要帮忙的吗？',
       '感谢咨询，如还有问题随时联系我们，祝您生活愉快！',
@@ -74,11 +74,14 @@ const CANNED_GROUPS: Array<{ label: string; items: string[] }> = [
 interface ComposerProps {
   sessionId: string | null;
   agent: AgentIdentity;
+  sendLabel: string;
+  readOnly?: boolean;
   onSent?: (messages: UiMessage[]) => void;
 }
 
-export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
+export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly }: ComposerProps) {
   const [reply, setReply] = useState('');
+  const [reads, setReads] = useState(0);
   const getAttachments = useCallback(() => getAttachmentDraft(agent.id, sessionId), [agent.id, sessionId]);
   const { attachments: pending, sending: loading } = useSyncExternalStore(subscribeToAttachmentDrafts, getAttachments);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -90,7 +93,6 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   // 同一会话离开后再进入也属于新一代，旧异步回调不能把结果写入新的输入区。
   const generation = useRef(0);
 
-  // 点击 Composer 区域外部时关闭表情/快捷回复弹出层
   useEffect(() => {
     if (!showEmoji && !showCanned) return;
     const onDown = (e: MouseEvent) => {
@@ -103,13 +105,13 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
     return () => document.removeEventListener('mousedown', onDown);
   }, [showEmoji, showCanned]);
 
-  // 切换会话时恢复该会话的文字草稿，关闭输入区弹层。
-  // 切换的这一次提交里 reply 还是上一个会话的内容，不能存进新会话：跳过一次保存
+  // 切换时首帧还带着上一位访客的文字，跳过这次保存。
   const skipSave = useRef(false);
   useLayoutEffect(() => {
     const currentGeneration = ++generation.current;
     skipSave.current = true;
     setReply(sessionId ? loadDraft(agent.id, sessionId) : '');
+    setReads(0);
     setShowEmoji(false);
     setShowCanned(false);
     const frame = requestAnimationFrame(() => {
@@ -121,7 +123,6 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
     };
   }, [sessionId, agent.id]);
 
-  // 每次输入都落一份草稿：会话被别的客服抢接、输入框被卸载时，内容还在
   useEffect(() => {
     if (skipSave.current) {
       skipSave.current = false;
@@ -132,20 +133,31 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
 
   const addFiles = useCallback(async (files: Iterable<File>) => {
     const currentGeneration = generation.current;
-    if (!sessionId) return;
-    const list = [...files].filter((f) => f && f.type.startsWith('image/') && f.size <= MAX_IMAGE_BYTES);
-    if (!list.length) return;
+    if (!sessionId || readOnly) return;
+    const selection = [...files];
+    const valid = selection.filter((file) => IMAGE_TYPES.includes(file.type) && file.size > 0 && file.size <= MAX_IMAGE_BYTES);
+    if (valid.length < selection.length) {
+      showToast(`已跳过不支持的文件。请选择 ${MAX_IMAGE_BYTES / 1024} KB 以内的 PNG、JPEG、WebP、GIF、BMP 或 AVIF 图片`, 'warning');
+    }
+    if (!valid.length) return;
+    setReads((count) => count + 1);
     try {
-      const items = await Promise.all(list.map(fileToDataUrl));
+      const available = MAX_ATTACHMENTS - getAttachmentDraft(agent.id, sessionId).attachments.length;
+      const items = await Promise.all(valid.slice(0, available).map(fileToDataUrl));
       if (generation.current !== currentGeneration) return;
-      updateAttachmentDraft(agent.id, sessionId, (draft) => ({
+      const { attachments } = getAttachmentDraft(agent.id, sessionId);
+      const added = items.slice(0, MAX_ATTACHMENTS - attachments.length);
+      if (added.length < valid.length) showToast(`每条消息最多添加 ${MAX_ATTACHMENTS} 张图片`, 'warning');
+      if (added.length) updateAttachmentDraft(agent.id, sessionId, (draft) => ({
         ...draft,
-        attachments: [...draft.attachments, ...items].slice(0, MAX_ATTACHMENTS),
+        attachments: [...draft.attachments, ...added],
       }));
     } catch {
-      if (generation.current === currentGeneration) showToast('图片读取失败，请重试', 'error');
+      if (generation.current === currentGeneration) showToast('图片读取失败，请重新选择', 'error');
+    } finally {
+      if (generation.current === currentGeneration) setReads((count) => count - 1);
     }
-  }, [agent.id, sessionId]);
+  }, [agent.id, sessionId, readOnly]);
 
   const onPaste = useCallback((e: React.ClipboardEvent) => {
     const items = [...(e.clipboardData?.items || [])].filter((i) => i.type.startsWith('image/'));
@@ -181,7 +193,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
   }, []);
 
   const send = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || readOnly || reads > 0) return;
     const currentGeneration = generation.current;
     const sentDraft = reply;
     const content = reply.trim();
@@ -190,7 +202,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
     updateAttachmentDraft(agent.id, sessionId, (draft) => ({ ...draft, sending: true }));
     let sent = false;
     try {
-      const data = await requestJson<{ messages: Message[] }>(
+      const data = await requestJson<{ messages: Message[]; saveWarning?: 'failed' | 'pending' }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
         {
           method: 'POST',
@@ -202,14 +214,18 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
       // 请求成功只清理发送时的那份草稿；离开后再回来编辑的新内容仍需保留。
       if (loadDraft(agent.id, sessionId) === sentDraft) clearDraft(agent.id, sessionId);
       if (generation.current !== currentGeneration) return;
+      if (data.saveWarning) {
+        const reason = data.saveWarning === 'failed' ? '部分记录保存失败' : '暂时无法确认会话和工单是否已保存';
+        showToast(`回复已发送，${reason}。请勿重发，请联系管理员核对`, 'warning', 8000);
+      }
       onSent?.(normalizeMessages(data.messages));
       setReply((current) => current === sentDraft ? '' : current);
       setShowEmoji(false);
     } catch (err) {
       if (generation.current !== currentGeneration) return;
-      // 409：发送瞬间该客户已被其他客服抢先接待。输入框内容不清空，草稿也已存好
       const conflict = err instanceof ApiError && err.status === 409;
-      showToast(conflict ? '该客户已被其他客服抢先接待，你的回复已保留为草稿' : '消息发送失败，请重试', 'error');
+      const invalidImage = attachments.length && err instanceof ApiError && err.status === 400;
+      showToast(conflict ? '其他客服已接手，回复未发出，草稿已保留' : invalidImage ? '回复未发出，请移除无效图片后再发送' : '回复未发出，请重试', 'error');
     } finally {
       updateAttachmentDraft(agent.id, sessionId, (draft) => ({
         attachments: sent ? draft.attachments.filter((item) => !attachments.includes(item)) : draft.attachments,
@@ -221,9 +237,8 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
         });
       }
     }
-  }, [reply, sessionId, onSent, agent.id]);
+  }, [reply, sessionId, onSent, agent.id, readOnly, reads]);
 
-  // 快捷回复：常用语一键插入输入框
   const insertCanned = useCallback((text: string) => {
     setReply((r) => (r ? `${r}${r.endsWith('\n') ? '' : '\n'}${text}` : text));
     setShowCanned(false);
@@ -276,6 +291,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
             ref={replyInput}
             value={reply}
             rows={2}
+            readOnly={readOnly}
             placeholder="输入回复…"
             aria-label="客服回复"
             onChange={(e) => setReply(e.target.value)}
@@ -289,6 +305,7 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
                 className={`tool${showEmoji ? ' active' : ''}`}
                 title="表情"
                 aria-label="插入表情"
+                disabled={readOnly}
                 aria-pressed={showEmoji}
                 onClick={toggleEmoji}
               ><Icon name="smile" size={16} /></button>
@@ -297,18 +314,27 @@ export default function Composer({ sessionId, agent, onSent }: ComposerProps) {
                 className={`tool${showCanned ? ' active' : ''}`}
                 title="快捷回复"
                 aria-label="快捷回复"
+                disabled={readOnly}
                 aria-pressed={showCanned}
                 onClick={() => { setShowCanned((v) => !v); setShowEmoji(false); }}
               ><Icon name="zap" size={16} /></button>
-              <input ref={fileEl} type="file" accept="image/*" multiple hidden onChange={onPickFiles} />
+              <button
+                type="button"
+                className="tool"
+                title={`添加图片，最多 ${MAX_ATTACHMENTS} 张，每张不超过 ${MAX_IMAGE_BYTES / 1024} KB`}
+                aria-label="添加图片"
+                disabled={readOnly}
+                onClick={() => { setShowCanned(false); setShowEmoji(false); fileEl.current?.click(); }}
+              ><Icon name="image" size={16} /></button>
+              <input ref={fileEl} type="file" accept={IMAGE_TYPES.join(',')} multiple hidden onChange={onPickFiles} />
               <span className="key-hint">Shift + Enter 换行</span>
             </div>
             <button
               className={`send-btn${loading ? ' loading' : ''}`}
-              disabled={!canSend || loading}
-              aria-busy={loading}
+              disabled={readOnly || !canSend || loading || reads > 0}
+              aria-busy={loading || reads > 0}
               onClick={send}
-            >{loading ? '发送中…' : <><Icon name="send" size={14} />发送</>}</button>
+            >{readOnly ? '只读' : loading ? '发送中…' : reads > 0 ? '读取图片…' : sendLabel}</button>
           </div>
         </div>
       </div>

@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { API, login, type AgentIdentity } from '../api.js';
-import loginBg from '../assets/login-bg.webp';
 
 interface LoginProps {
   onLogin: (agent: AgentIdentity) => void;
@@ -25,14 +24,6 @@ function persistRememberedAgentNo(agentNo: string, remember: boolean) {
   }
 }
 
-const BUBBLE_PATH =
-  'M7 6h14a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5h-6.2L8 29.2V24H7a5 5 0 0 1-5-5v-8a5 5 0 0 1 5-5z';
-
-const WAVE_A =
-  'M0,92 C180,150 360,34 540,92 C720,150 900,34 1080,92 C1260,150 1380,60 1440,80 L1440,200 L0,200 Z';
-const WAVE_B =
-  'M0,110 C200,50 400,160 600,110 C800,60 1000,160 1200,110 C1320,84 1380,96 1440,110 L1440,200 L0,200 Z';
-
 export default function Login({ onLogin }: LoginProps) {
   const remembered = readRememberedAgentNo();
   const [agentNo, setAgentNo] = useState(remembered);
@@ -41,7 +32,7 @@ export default function Login({ onLogin }: LoginProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  // 登录限速（每分钟 5 次）触发后的剩余秒数：倒计时期间提示还要等多久，并禁用提交
+  // 限流期间按服务端返回的等待时间禁用提交。
   const [waitSeconds, setWaitSeconds] = useState(0);
   const [demoLogin, setDemoLogin] = useState(false);
 
@@ -67,7 +58,6 @@ export default function Login({ onLogin }: LoginProps) {
     if (waitSeconds === 0 && error.startsWith('尝试过于频繁')) setError('');
   }, [waitSeconds, error]);
 
-  // 页脚日期用真实本地时间，不硬编码
   const now = new Date();
   const year = now.getFullYear();
   const today = `${now.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })} ${now.toLocaleDateString('zh-CN', { weekday: 'short' })}`;
@@ -102,61 +92,30 @@ export default function Login({ onLogin }: LoginProps) {
 
   return (
     <div className="login-page">
-      <div
-        className="login-bg"
-        style={{ backgroundImage: `url(${loginBg})` }}
-        aria-hidden="true"
-      />
-      <div className="login-blob login-blob-1" aria-hidden="true" />
-      <div className="login-blob login-blob-2" aria-hidden="true" />
-      <div className="login-blob login-blob-3" aria-hidden="true" />
-      <div className="login-bubbles" aria-hidden="true">
-        {[1, 2, 3, 4, 5].map((n) => (
-          <div key={n} className={`login-bubble login-bubble-${n}`}>
-            <svg viewBox="0 0 32 32" fill="currentColor">
-              <path d={BUBBLE_PATH} />
-            </svg>
-          </div>
-        ))}
-      </div>
-      <div className="login-waves" aria-hidden="true">
-        <div className="login-wave-track login-wave-a">
-          <WavePath fill="rgba(20,184,166,0.16)" d={WAVE_A} />
-          <WavePath fill="rgba(20,184,166,0.16)" d={WAVE_A} />
-        </div>
-        <div className="login-wave-track login-wave-b">
-          <WavePath fill="rgba(45,212,191,0.14)" d={WAVE_B} />
-          <WavePath fill="rgba(45,212,191,0.14)" d={WAVE_B} />
-        </div>
-      </div>
-
       <div className="login-left">
         <div className="login-left-brand">
-          <span className="login-logo" aria-hidden="true">✦</span>
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 4h18v13H9l-6 4zM7 9h10M7 13h6" />
+          </svg>
           AssistFlow
         </div>
         <div className="login-hero">
-          <h1 className="login-hero-title">
-            AI 先答，人工兜底
-            <br />
-            让每位客户都被及时回应
-          </h1>
-          <p>
-            智能客服与人工坐席协同的工作台：AI 自动处理常见问题，复杂诉求实时转接给你。
-          </p>
-          <ul className="login-feats">
-            <li><span className="login-feat-dot" aria-hidden="true">✓</span>AI 流式应答，命中知识库自动回复</li>
-            <li><span className="login-feat-dot" aria-hidden="true">✓</span>一键转人工，会话实时同步</li>
-            <li><span className="login-feat-dot" aria-hidden="true">✓</span>工单跟进与数据概览一站完成</li>
-          </ul>
+          <h1 className="login-hero-title">接待转人工会话</h1>
+          <p>访客要求转人工后，会话会出现在接待大厅。先查看聊天记录，再回复访客。</p>
+          <dl className="login-steps">
+            <div><dt>待接待</dt><dd>在大厅查看等待中的访客</dd></div>
+            <div><dt>接待中</dt><dd>发出第一条回复后，由你接手</dd></div>
+            <div><dt>待跟进</dt><dd>在跟进事项中记录处理进度</dd></div>
+          </dl>
         </div>
+
         <div className="login-copy">© {year} AssistFlow · {today}</div>
       </div>
 
       <div className="login-right">
         <form className="login-card" onSubmit={submit}>
           <h2 className="login-card-title">客服工作台</h2>
-          <p className="login-tip">请使用客服工号签到上岗</p>
+          <p className="login-tip">使用客服工号和密码登录</p>
           {demoLogin && (
             <button type="button" className="login-demo-fill" onClick={() => { setAgentNo('9527'); setPassword('123456'); }}>
               填入演示账号
@@ -227,18 +186,10 @@ export default function Login({ onLogin }: LoginProps) {
           >
             {loading ? '签到中…' : waitSeconds > 0 ? `${waitSeconds} 秒后可重试` : '签到上岗'}
           </button>
-          <p className="login-foot">本地知识库优先 · 转人工由访客主动发起</p>
+          <p className="login-foot">常见问题优先由本地知识库回答</p>
         </form>
       </div>
     </div>
-  );
-}
-
-function WavePath({ fill, d }: { fill: string; d: string }) {
-  return (
-    <svg viewBox="0 0 1440 200" preserveAspectRatio="none">
-      <path fill={fill} d={d} />
-    </svg>
   );
 }
 

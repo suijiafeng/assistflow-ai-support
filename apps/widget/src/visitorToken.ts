@@ -12,28 +12,28 @@
 
 const KEY_PREFIX = 'assistflow:vt:';
 
-// 浏览器隐私模式下 localStorage 可能直接抛异常，全部读写都要兜底——
-// 拿不到令牌只是退化成"读不到历史"，不能让整个 widget 崩掉。
-function safeStorage(): Storage | null {
-  try {
-    const s = window.localStorage;
-    const probe = '__assistflow_probe__';
-    s.setItem(probe, '1');
-    s.removeItem(probe);
-    return s;
-  } catch {
-    return null;
-  }
-}
+// 嵌入页可能禁止写入或耗尽存储空间。仅在写失败时为本页保留令牌。
+const pageTokens = new Map<string, string>();
 
 export function saveVisitorToken(sessionId: string, token: string | undefined | null): void {
   if (!sessionId || !token) return;
-  safeStorage()?.setItem(KEY_PREFIX + sessionId, token);
+  try {
+    window.localStorage.setItem(KEY_PREFIX + sessionId, token);
+    pageTokens.delete(sessionId);
+  } catch {
+    pageTokens.set(sessionId, token);
+  }
 }
 
 export function loadVisitorToken(sessionId: string): string {
   if (!sessionId) return '';
-  return safeStorage()?.getItem(KEY_PREFIX + sessionId) || '';
+  const fallback = pageTokens.get(sessionId);
+  if (fallback) return fallback;
+  try {
+    return window.localStorage.getItem(KEY_PREFIX + sessionId) || '';
+  } catch {
+    return '';
+  }
 }
 
 /** REST 请求头。没有令牌时返回空对象，让服务端按未授权处理，而不是发一个空字符串头。 */

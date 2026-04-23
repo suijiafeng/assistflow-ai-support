@@ -60,6 +60,12 @@ export function useChatSession({
   // 会话接待状态（来自服务端 session.status）：bot / waiting_human / assigned / …
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
   const timeline = useRef<ArchivedMessage[]>([]);
+  const [saveWarning, setSaveWarning] = useState<'failed' | 'pending' | null>(null);
+  const noteReceipt = useCallback((warning: unknown) => {
+    if (warning === 'failed' || warning === 'pending') {
+      setSaveWarning(previous => previous === 'failed' ? previous : warning);
+    }
+  }, []);
   const humanAssigned = sessionStatus === 'assigned';
   // 已转人工、还没有客服认领：给访客一个「排队中」的明确反馈，客服认领（或回复）后切成接待中
   const waitingHuman = sessionStatus === 'waiting_human';
@@ -132,6 +138,7 @@ export function useChatSession({
     setSessionId(sid);
     sessionUpdatedAtRef.current = 0;
     setSessionStatus(null);
+    setSaveWarning(null);
     setConnection('idle');
     setKeyInvalid(false);
     inflightRef.current = null;
@@ -162,8 +169,7 @@ export function useChatSession({
     const sid = sessionIdRef.current;
     const scope = scopeRef.current;
     const token = loadVisitorToken(sid);
-    // 令牌在首条对话的响应里才签发。没令牌就 GET / SSE 一定 403，
-    // EventSource 还会按这条无令牌的 URL 一直重连，标题停在「正在同步」，客服回复也推不回来。
+    // 先等首条消息的令牌，避免 EventSource 在未授权时反复重连。
     if (!sid || !token) {
       disconnect();
       setConnection('idle');
@@ -295,6 +301,7 @@ export function useChatSession({
         // 续写已有会话必须带访客令牌（服务端据此拒绝拿着别人 sessionId 插话的请求）
         const chatHeaders = visitorAuthHeaders(sid);
         let data: any;
+        let received = false;
         try {
           data = await streamChat(apiBase, payload, (delta) => {
             if (!isCurrent()) return;
@@ -302,14 +309,20 @@ export function useChatSession({
               m.map((msg) => (msg.id === aiMsgId ? { ...msg, content: (msg.content || '') + delta } : msg))
             );
             if (atBottomRef.current) scrollToBottom();
-          }, chatHeaders);
+          }, chatHeaders, (receivedId, token) => {
+            if (isCurrent() && receivedId === sid && token) {
+              received = true;
+              saveVisitorToken(sid, token);
+            }
+          });
         } catch (err: any) {
           if (!isCurrent()) return;
-          if (err?.code === TOKEN_REQUIRED && !options?.rotated) {
+          if (err?.code === TOKEN_REQUIRED && !options?.rotated && !options?.retry) {
             setMessagesState((m) => m.filter((msg) => msg.id !== userMsgId && msg.id !== aiMsgId));
             rotateAndRetry = true;
             return;
           }
+          if (err?.code === TOKEN_REQUIRED) throw err;
           if (IDENTITY_ERRORS.includes(err?.code)) {
             // 租户身份校验失败（密钥/租户ID/域名）：不是普通发送失败，重试没有意义，
             // 撤回乐观气泡并转入"客服不可用"状态
@@ -318,9 +331,8 @@ export function useChatSession({
             return;
           }
           if (err?.phase === 'stream') {
-            // 流已建立但中断：服务端大概率仍在处理并会落库，最终结果由会话 SSE 推回来。
-            // 移除未完成的 AI 气泡等待同步，不立刻重发（误重发也会被服务端幂等去重兜底）。
-            // 兜底：超时仍未收到回复（访客消息还停在「发送中」）则标为失败可重试，避免无声永久卡住。
+            void activate();
+            // 等会话同步补齐结果。已收到接收回执时，不引导访客再次提交。
             setMessagesState((m) => m.filter((msg) => msg.id !== aiMsgId));
             const timer = window.setTimeout(() => {
               failureTimers.current.delete(userMsgId);
@@ -328,7 +340,7 @@ export function useChatSession({
               setMessagesState((m) =>
                 m.map((msg) =>
                   msg.id === userMsgId && msg.status === 'sending'
-                    ? { ...msg, status: 'failed' as const, retryText: text }
+                    ? { ...msg, status: received ? 'unknown' as const : 'failed' as const, retryText: text }
                     : msg
                 )
               );
@@ -359,15 +371,18 @@ export function useChatSession({
         // 存下来供后续读取会话详情与 SSE 使用；每次都覆盖 = 顺带续期
         if (!isCurrent()) return;
         saveVisitorToken(sid, data?.visitorToken);
+        noteReceipt(data?.saveWarning);
         setMessages(data.messages || []);
         applySession(data.session);
         // 令牌刚落盘，这时才连得上会话 SSE，客服之后的回复才能推到挂件里
         void activate();
       } catch (err: any) {
         if (!isCurrent()) return;
-        if (err?.code === TOKEN_REQUIRED && !options?.rotated) {
-          setMessagesState((m) => m.filter((msg) => msg.id !== userMsgId && msg.id !== aiMsgId));
-          rotateAndRetry = true;
+        if (err?.code === TOKEN_REQUIRED) {
+          // 回退或手动重试时，上一条请求可能已被接收。换号重发会再创建一张工单。
+          setMessagesState((m) => m.filter(msg => msg.id !== aiMsgId)
+            .map(msg => msg.id === userMsgId ? { ...msg, status: 'unknown' as const } : msg));
+          noteReceipt('pending');
           return;
         }
         if (IDENTITY_ERRORS.includes(err?.code)) {
@@ -422,6 +437,7 @@ export function useChatSession({
       startCooldown,
       activate,
       applySession,
+      noteReceipt,
       restoreSession,
     ]
   );
@@ -480,6 +496,7 @@ export function useChatSession({
       });
       if (!isCurrent()) return;
       saveVisitorToken(sid, data?.visitorToken);
+      noteReceipt(data?.saveWarning);
       setMessages(data.messages || []);
       if (data.action) updateAction(sid, data.action);
       applySession(data.session);
@@ -501,7 +518,7 @@ export function useChatSession({
         setDecidingId(null);
       }
     }
-  }, [requestJson, setMessages, siteKey, tenantId, activate, applySession, updateAction, messages]);
+  }, [requestJson, setMessages, siteKey, tenantId, activate, applySession, updateAction, messages, noteReceipt]);
 
   return {
     connection,
@@ -509,6 +526,8 @@ export function useChatSession({
     sessionClosed: sessionStatus === 'closed',
     humanAssigned,
     waitingHuman,
+    saveWarning,
+    dismissWarning: () => setSaveWarning(null),
     switchToAi,
     sending,
     atBottom,

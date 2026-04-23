@@ -6,7 +6,7 @@ export type UiMessage = Omit<Partial<Message>, 'agentAction'> & {
   id: string;
   from: string;
   content?: string;
-  status?: 'sending' | 'failed'; // 访客乐观消息的发送状态
+  status?: 'sending' | 'failed' | 'unknown';
   retryText?: string; // 失败后重试用的原文
   retryAttachments?: PendingImage[]; // 原次发送的附件快照，不取当前输入框的新附件
   retryPreferAi?: boolean; // 切回 AI 失败后重试，仍沿用原次明确选择
@@ -61,7 +61,8 @@ export async function streamChat(
   apiBase: string,
   payload: unknown,
   onDelta: (text: string) => void,
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  onReceived?: (sessionId: string, token: string) => void
 ): Promise<any> {
   let response: Response;
   try {
@@ -71,7 +72,7 @@ export async function streamChat(
       body: JSON.stringify(payload),
     });
   } catch (err: any) {
-    // 请求根本没到服务端：调用方可以安全重试
+    // 响应头之前断开也可能已经送达。回退时须沿用消息编号。
     throw Object.assign(new Error(err?.message || 'request failed'), { phase: 'request' });
   }
   if (!response.ok || !response.body) {
@@ -94,7 +95,7 @@ export async function streamChat(
     try {
       return JSON.parse(data);
     } catch {
-      throw new Error(`invalid stream event data: ${data.slice(0, 120)}`);
+      throw new Error('无法读取客服响应');
     }
   };
 
@@ -114,7 +115,9 @@ export async function streamChat(
     if (!dataLines.length) return;
     const parsed = parseSseData(dataLines.join('\n')); // 多行 data 按规范以换行拼接
 
-    if (event === 'delta') onDelta(parsed.text || '');
+    if (event === 'received' && typeof parsed?.sessionId === 'string' && typeof parsed?.visitorToken === 'string') {
+      onReceived?.(parsed.sessionId, parsed.visitorToken);
+    } else if (event === 'delta') onDelta(parsed.text || '');
     else if (event === 'done') done = parsed;
     else if (event === 'error') throw new Error(parsed?.error || 'stream error');
   };

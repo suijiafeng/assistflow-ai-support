@@ -13,6 +13,16 @@ export const newId = () => crypto.randomUUID();
 /** UI 用消息：在服务端 actor/role 基础上统一补出 from 区分左右 */
 export type UiMessage = Message & { from: string };
 
+export interface SaveReceipt {
+  saveWarning?: 'failed' | 'pending';
+}
+
+export function saveNotice({ saveWarning }: SaveReceipt): string {
+  if (!saveWarning) return '';
+  const reason = saveWarning === 'failed' ? '部分记录保存失败' : '尚未确认记录是否已保存';
+  return `操作已生效，${reason}。请勿重复提交，请联系管理员核对。`;
+}
+
 export type AgentRole = 'agent' | 'admin';
 
 export interface AgentIdentity {
@@ -201,10 +211,11 @@ export interface PendingAttachment {
   type: string;
 }
 
-// 图片附件：转 data URL，供发送使用
 export function fileToDataUrl(file: File): Promise<PendingAttachment> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const r = new FileReader();
+    r.onerror = () => reject(r.error);
+    r.onabort = () => reject(new Error('读取图片已取消'));
     r.onload = () =>
       resolve({ id: newId(), dataUrl: r.result as string, name: file.name || 'image', type: file.type });
     r.readAsDataURL(file);

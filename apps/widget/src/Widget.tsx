@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fmtTime, linkParts, type AgentActionCard } from '@assistflow/shared';
+import { fmtTime, linkParts, previewImage, type AgentActionCard } from '@assistflow/shared';
 import { Markdown } from './markdown.js';
 import { newId, type PendingImage } from './chatApi.js';
 import { useDraggablePanel, type ResizeDir } from './hooks/useDraggablePanel.js';
@@ -20,10 +20,7 @@ interface WidgetProps {
   theme?: ThemeVars;
 }
 
-const imageEnabled = false; // 是否启用图片发送（后端未实现相关接口，暂时隐藏入口）
-
-// 访客快捷消息：使用内置 FAQ 问题原文，确保一键发送后能命中对应回复。
-// 窗口八个方向的拉伸手柄（四边 + 四角）
+const imageEnabled = false;
 const RESIZE_DIRS: ResizeDir[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
 function fileToDataUrl(file: File): Promise<PendingImage> {
@@ -46,10 +43,10 @@ const QUICK_MESSAGES = [
 // 只读取访客接口公开的字段；工具名、参数和调用记录不属于访客卡片。
 type VisitorAction = Pick<AgentActionCard, 'id' | 'title' | 'summary' | 'status' | 'demo'>;
 const ACTION_STATUS: Record<AgentActionCard['status'], { label: string; hint: string; tone: string }> = {
-  pending: { label: '待你确认', hint: '确认后才会办理这项操作。', tone: 'pending' },
-  confirmed: { label: '已确认，处理中', hint: '请等待办理结果。', tone: 'pending' },
-  cancelled: { label: '已取消', hint: '这项请求已取消。', tone: 'muted' },
-  done: { label: '已完成', hint: '办理结果已更新，请查看后续回复。', tone: 'success' },
+  pending: { label: '待确认', hint: '', tone: 'pending' },
+  confirmed: { label: '处理中', hint: '', tone: 'muted' },
+  cancelled: { label: '已取消', hint: '', tone: 'muted' },
+  done: { label: '已完成', hint: '', tone: 'muted' },
   failed: { label: '办理未完成', hint: '请查看回复中的原因，或转人工协助。', tone: 'error' },
 };
 
@@ -65,21 +62,18 @@ function ActionCard({ action, decidingId, error, onDecide, unavailable }: {
   return (
     <section className={`agent-card agent-card--${status.tone}`} aria-label={action.title} aria-busy={submitting}>
       <div className="agent-card-head">
-        <span className="agent-card-label">操作确认</span>
+        <h3 className="agent-card-title">{action.title.replace(/^确认/, '')}</h3>
         <span className="agent-card-status" role="status">{submitting ? '正在提交…' : (action.status === 'pending' && unavailable) || status.label}</span>
       </div>
-      <h3 className="agent-card-title">{action.title}</h3>
       <p className="agent-card-summary">{action.summary}</p>
       {action.demo && <div className="agent-demo">演示订单 · 不会操作真实订单</div>}
-      {!(action.status === 'pending' && unavailable) && <p className="agent-card-hint">{status.hint}</p>}
+      {status.hint && <p className="agent-card-hint">{status.hint}</p>}
       {error && <p className="agent-card-error" role="alert">{error}</p>}
       {action.status === 'pending' && !unavailable && (
-        <>
-          <div className="agent-card-actions">
-            <button type="button" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'cancel')}>取消操作</button>
-            <button type="button" className="primary" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'confirm')}>确认办理</button>
-          </div>
-        </>
+        <div className="agent-card-actions">
+          <button type="button" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'cancel')}>取消操作</button>
+          <button type="button" className="primary" disabled={decidingId !== null} onClick={() => onDecide(action.id, 'confirm')}>{action.title}</button>
+        </div>
       )}
     </section>
   );
@@ -221,6 +215,8 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     sessionClosed,
     humanAssigned,
     waitingHuman,
+    saveWarning,
+    dismissWarning,
     switchToAi,
   } = useChatSession({
     apiBase,
@@ -239,13 +235,13 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
   const connectionText = keyInvalid
     ? '服务暂不可用'
     : connection === 'syncing'
-      ? '连接中，正在同步消息'
+      ? '正在同步消息'
       : connection === 'idle'
-        ? (messages.length ? '实时连接已断开' : '输入问题，开始咨询')
+        ? (messages.length && !sending ? '实时连接已断开' : '')
         : humanAssigned
         ? '人工客服接待中'
         : waitingHuman
-          ? '等待人工接入 · 消息已同步'
+          ? '等待客服接入，可继续留言'
           : '消息已同步';
 
   const handleDecide = useCallback(async (id: string, decision: 'confirm' | 'cancel') => {
@@ -401,10 +397,10 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                 </span>
                 <span className="title-text">
                   <span className="title-name">{displayTitle}</span>
-                  <span className={`sub ${keyInvalid ? 'unavailable' : connection === 'synced' ? 'ok' : connection === 'syncing' ? 'busy' : ''}`} role="status">
+                  {connectionText && <span className={`sub ${keyInvalid ? 'unavailable' : connection === 'synced' ? 'ok' : connection === 'syncing' ? 'busy' : ''}`} role="status">
                     {connection !== 'idle' && !keyInvalid && <span className="dot" aria-hidden="true" />}
                     {connectionText}
-                  </span>
+                  </span>}
                 </span>
               </span>
               <button className="x" onClick={toggle} aria-label="关闭">×</button>
@@ -412,24 +408,14 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
             <div className="list-wrap">
               <div className="list" ref={listEl} onScroll={onListScroll}>
                 {messages.length === 0 && (
-                  <>
-                    <div className="welcome">
-                      <span className="welcome-label">在线咨询</span>
-                      <h2>有什么可以帮你？</h2>
-                      <p>直接输入问题，或从下面的常见问题开始。需要更多帮助，也可以转人工。</p>
-                    </div>
-                    {/* 快捷提问平铺成标签：点击填入输入框（与工具栏里的快捷提问弹层行为一致） */}
-                    <div className="quick-chips" aria-label="快捷提问">
-                      <span className="quick-chips-label">你可以这样问</span>
-                      <div className="quick-chips-row">
-                        {QUICK_MESSAGES.map((text) => (
-                          <button key={text} type="button" className="quick-chip" onClick={() => { setInput(text); taEl.current?.focus(); }}>
-                            {text}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </>
+                  <section className="quick-questions" aria-label="常见问题">
+                    <h2>常见问题</h2>
+                    {QUICK_MESSAGES.map((text) => (
+                      <button key={text} type="button" onClick={() => { setInput(text); taEl.current?.focus(); }}>
+                        {text}
+                      </button>
+                    ))}
+                  </section>
                 )}
                 {messages.map((m) => (
                   <div key={m.id} className={`row ${m.from}`}>
@@ -468,15 +454,17 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                         )}
                         {m.attachments && m.attachments.length > 0 && (
                           <div className="imgs">
-                            {m.attachments.map((a, j) => (
-                              <button
-                                key={j}
+                            {m.attachments.map((a) => (
+                              <a
+                                key={a.id}
                                 className="image-link"
-                                type="button"
-                                onClick={() => window.open(a.dataUrl, '_blank')}
+                                href={a.dataUrl}
+                                download=""
+                                aria-label={`查看原图 ${a.name}`}
+                                onClick={(event) => { if (previewImage(a.dataUrl, a.name)) event.preventDefault(); }}
                               >
                                 <img src={a.dataUrl} alt={a.name} />
-                              </button>
+                              </a>
                             ))}
                           </div>
                         )}
@@ -499,7 +487,10 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                           <button type="button" className="retry-link" onClick={() => retrySend(m)}>重试</button>
                         </div>
                       )}
-                      {m.from !== 'system' && m.status !== 'failed' && m.status !== 'sending' && (() => {
+                      {m.from === 'customer' && m.status === 'unknown' && (
+                        <div className="msg-status failed" role="status">发送结果待核对</div>
+                      )}
+                      {m.from !== 'system' && !m.status && (() => {
                         const t = fmtTime(m.createdAt);
                         return t ? <div className="time">{t}</div> : null;
                       })()}
@@ -545,18 +536,16 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                 {`发送太频繁，请等 ${cooldown} 秒再试`}
               </div>
             )}
-            {/* 人工接管期间 AI 让位：说明当前谁在接待，并给一个不必干等的出口 */}
-            {/* 已转人工但还没人认领：告诉访客在排队，以及排队期间 AI 仍会先回答 */}
-            {waitingHuman && !keyInvalid && (
-              <div className="handoff-bar queue" role="status" aria-live="polite">
-                <span className="queue-dot" aria-hidden="true" />
-                <span>已为你转接人工客服，正在排队等待接入；接入前 AI 会继续为你解答</span>
+            {saveWarning && !keyInvalid && (
+              <div className="handoff-bar save-warning" role="alert">
+                <span>{saveWarning === 'failed' ? '部分记录保存失败。' : '暂时无法确认记录是否已保存。'}请保留对话，向客服核对，避免重复提交。</span>
+                <button type="button" onClick={dismissWarning}>收起提示</button>
               </div>
             )}
             {humanAssigned && !keyInvalid && (
               <div className="handoff-bar" role="status">
-                <span>人工客服接待中，AI 已暂停自动回复</span>
-                <button onClick={switchToAi} disabled={sending}>让 AI 先回答</button>
+                <span>自动回复已暂停</span>
+                <button onClick={switchToAi} disabled={sending}>切回智能助手</button>
               </div>
             )}
             {keyInvalid ? (

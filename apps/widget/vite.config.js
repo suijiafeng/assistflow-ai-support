@@ -31,14 +31,8 @@ function stripBundleComments() {
       const template = readFileSync(templatePath, 'utf8');
       const distHtml = template
         .replace(
-          /<script\s+type="module">[\s\S]*?<\/script>/,
-          `<script
-    src="./widget.js"
-    data-assistflow="Demo"
-    data-title="AssistFlow AI 客服系统"
-    data-key="d0KX6-CDtI-Gaxc-fR1K"
-    data-name="tn_846ad88eee"
-  ></script>`
+          /<script type="module"([^>]*)>[\s\S]*?<\/script>/,
+          '<script src="./widget.js"$1></script>'
         )
         .replace('开发模式下 API 走 Vite 代理到 :3001。', '该页面会加载同目录的 widget.js。');
       writeFileSync(htmlPath, distHtml, 'utf8');
@@ -60,7 +54,7 @@ export default defineConfig(({ command }) => ({
       },
   // 生产包剔除调试输出（含依赖里的），保留 warn/error 便于线上排障；dev 不受影响
   esbuild: command === 'build'
-    ? { legalComments: 'none', pure: ['console.log', 'console.debug', 'console.info'], drop: ['debugger'] }
+    ? { jsxDev: false, legalComments: 'none', pure: ['console.log', 'console.debug', 'console.info'], drop: ['debugger'] }
     : undefined,
   // widget 以 IIFE 嵌入第三方站点，构建时打入生产版 React；dev 预览不替换
   define: command === 'build' ? { 'process.env.NODE_ENV': JSON.stringify('production') } : {},

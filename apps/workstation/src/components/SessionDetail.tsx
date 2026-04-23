@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { isUrgentSession, type SessionSummary, type Ticket } from '@assistflow/shared';
-import { fmtTime, intentText, requestJson } from '../api.js';
-import { showToast, confirmDialog } from '../ui/feedback.js';
+import { isUrgentSession, visitorDisplayName, type SessionSummary, type Ticket } from '@assistflow/shared';
+import { ApiError, fmtTime, intentText, requestJson, saveNotice, type SaveReceipt } from '../api.js';
+import { showToast } from '../ui/feedback.js';
 import Icon from '../ui/Icon.js';
 import { copyText } from '../ui/clipboard.js';
 
@@ -11,32 +11,36 @@ const TICKET_STATUS: Record<string, string> = { open: '待处理', processing: '
 interface SessionDetailProps {
   session: SessionSummary;
   onClose: () => void;
-  canResolve?: boolean;
+  canResolve: boolean;
   /** 宽屏常驻在聊天区右侧（无遮罩、无底部弹出动画） */
   docked?: boolean;
 }
 
-export default function SessionDetail({ session, onClose, canResolve = true, docked = false }: SessionDetailProps) {
+export default function SessionDetail({ session, onClose, canResolve, docked = false }: SessionDetailProps) {
+  const [confirming, setConfirming] = useState(false);
   const [resolving, setResolving] = useState(false);
+  const [failure, setFailure] = useState('');
   const wf = session.workflow;
   const ticket: Ticket | null = wf?.ticket || null;
 
   const resolve = async () => {
-    if (resolving || session.status === 'closed' || !canResolve) return;
-    const ok = await confirmDialog('确认将该会话标记为已解决？关联跟进事项会一并解决。', {
-      confirmText: '标记解决',
-    });
-    if (!ok) return;
+    if (!confirming || resolving || session.status === 'closed' || !canResolve) return;
+    setFailure('');
     setResolving(true);
     try {
-      await requestJson(`/api/sessions/${encodeURIComponent(session.sessionId)}/resolve`, {
+      const result = await requestJson<SaveReceipt>(`/api/sessions/${encodeURIComponent(session.sessionId)}/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resolution: '客服标记解决' }),
       });
-      // 会话状态经 SSE 推送回队列，无需本地改状态
-    } catch {
-      showToast('操作失败，请重试', 'error');
+      setConfirming(false);
+      const warning = saveNotice(result);
+      if (warning) showToast(warning, 'warning', 8000);
+      else showToast(`${visitorDisplayName(session.displayName)} 的会话已解决`, 'success');
+    } catch (error) {
+      setFailure(error instanceof ApiError && error.status === 403
+        ? '会话归属已变更，请刷新会话列表'
+        : '未确认结案结果，请先刷新会话列表核对');
     } finally {
       setResolving(false);
     }
@@ -89,16 +93,16 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
         </section>
 
         {wf && (
-          <section className="detail-analysis">
-            <h4><Icon name="zap" size={15} />AI 辅助信息</h4>
+          <section>
+            <h4>最近一次咨询</h4>
             <dl>
-              <div><dt>最近意图</dt><dd>{intentText(wf.intent)}</dd></div>
+              <div><dt>咨询内容</dt><dd>{intentText(wf.intent)}</dd></div>
             </dl>
             <details className="detail-technical">
               <summary>回复详情<Icon name="chevron-down" size={14} /></summary>
               <dl>
-                <div><dt>情绪</dt><dd>{SENTIMENT_TEXT[wf.sentiment] || wf.sentiment}</dd></div>
-                <div><dt>AI 回复</dt><dd>{wf.ai?.used ? `${wf.ai.provider} ${wf.ai.model}` : '本地规则'}</dd></div>
+                <div><dt>情绪判断</dt><dd>{SENTIMENT_TEXT[wf.sentiment] || wf.sentiment}</dd></div>
+                <div><dt>回复方式</dt><dd>{wf.ai?.used ? `${wf.ai.provider} ${wf.ai.model}` : '本地规则'}</dd></div>
               </dl>
               {wf.sources?.length > 0 && (
                 <div className="faq-sources">
@@ -134,20 +138,18 @@ export default function SessionDetail({ session, onClose, canResolve = true, doc
           </section>
         )}
       </div>
-      <div className="detail-foot">
-        <button
-          className={`resolve-btn${resolving ? ' loading' : ''}`}
-          disabled={session.status === 'closed' || resolving || !canResolve}
-          title={canResolve ? undefined : '非本人接待，无法标记解决'}
-          onClick={resolve}
-        >
-          {session.status === 'closed'
-            ? '会话已关闭'
-            : !canResolve
-              ? '非本人接待'
-              : resolving ? '处理中…' : <><Icon name="check" size={13} />标记解决</>}
-        </button>
-      </div>
+      {canResolve && session.status !== 'closed' && <div className="detail-foot">
+        {confirming ? <>
+          <p role="status">将结束与{visitorDisplayName(session.displayName)}的会话，关联跟进事项也会一并解决。</p>
+          {failure && <p role="alert">{failure}</p>}
+          <div className="resolve-actions">
+            <button type="button" className="resolve-cancel" disabled={resolving} onClick={() => { setConfirming(false); setFailure(''); }}>取消</button>
+            <button type="button" className="resolve-btn" disabled={resolving} onClick={resolve}>
+              {resolving ? '正在处理…' : '确认解决会话'}
+            </button>
+          </div>
+        </> : <button type="button" className="resolve-btn" onClick={() => setConfirming(true)}>标记解决</button>}
+      </div>}
     </aside>
   );
 }

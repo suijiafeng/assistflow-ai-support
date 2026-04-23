@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ticket } from '@assistflow/shared';
-import { fmtTime, intentText, requestJson, type AgentIdentity } from '../api.js';
+import { fmtTime, intentText, requestJson, saveNotice, type SaveReceipt, type AgentIdentity } from '../api.js';
 import { showToast } from '../ui/feedback.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
@@ -48,24 +48,28 @@ export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps
 
   const patch = useCallback(async (ticket: Ticket, body: { status?: string; priority?: string }) => {
     try {
-      const data = await requestJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(ticket.id)}`, {
+      const data = await requestJson<{ ticket: Ticket } & SaveReceipt>(`/api/tickets/${encodeURIComponent(ticket.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
+      const warning = saveNotice(data);
+      if (warning) showToast(warning, 'warning', 8000);
       setTickets((list) => list.map((t) => (t.id === data.ticket.id ? data.ticket : t)));
     } catch {
-      showToast('操作失败，请重试', 'error');
+      showToast('未确认处理结果，请刷新工单列表核对', 'error');
     }
   }, []);
 
   const addNote = useCallback(async (ticket: Ticket, text: string) => {
-    const data = await requestJson<{ ticket: Ticket }>(`/api/tickets/${encodeURIComponent(ticket.id)}/notes`, {
+    const data = await requestJson<{ ticket: Ticket } & SaveReceipt>(`/api/tickets/${encodeURIComponent(ticket.id)}/notes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
     setTickets((list) => list.map((t) => (t.id === data.ticket.id ? data.ticket : t)));
+    const warning = saveNotice(data);
+    if (warning) showToast(warning, 'warning', 8000);
     return data.ticket;
   }, []);
 
@@ -235,7 +239,7 @@ function TicketDetail({
       await onAddNote(ticket, value);
       setText('');
     } catch {
-      showToast('备注添加失败，请重试', 'error');
+      showToast('未确认备注是否已添加，请先刷新工单核对', 'error');
     } finally {
       setSaving(false);
     }

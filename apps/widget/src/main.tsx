@@ -24,7 +24,6 @@ function readConfig() {
 
 function mount() {
   const cfg = readConfig();
-  console.log('[AssistFlow] mounting widget with config:', cfg);
   const host = document.createElement('div');
   host.id = 'assistflow-widget-root';
   document.body.appendChild(host);

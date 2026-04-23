@@ -20,9 +20,8 @@ const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
   revoked: '已无权查看，实时更新已停止',
 };
 
-// 会话接待状态标签（头部右侧）
 const STATUS_PILL: Record<string, { label: string; tone: string }> = {
-  bot: { label: 'AI 接待中', tone: 'ai' },
+  bot: { label: '自动接待中', tone: 'ai' },
   waiting_human: { label: '待人工', tone: 'warn' },
   assigned: { label: '人工接待', tone: 'human' },
   closed: { label: '已结束', tone: 'muted' },
@@ -97,7 +96,7 @@ function LostSessionNotice({ session, agent, onDismiss }: { session: SessionSumm
       <div className="lost-session" role="status">
         <p className="lost-title">{name} 已不在你的会话列表里</p>
         <p className="lost-hint">
-          通常是被其他客服抢先接待了。{draft ? '没发出去的回复保留在下面，可以复制后另作处理。' : ''}
+          会话可能已由其他客服接手。{draft && '未发送的回复已保留。'}
         </p>
         {draft && <pre className="lost-draft">{draft}</pre>}
         <div className="lost-actions">
@@ -167,7 +166,13 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
 
   const pill = STATUS_PILL[session.status] || STATUS_PILL.bot;
   const host = pageHost(session.visitor?.pageUrl);
-  // 与会话列表一致：自动生成的「访客 v-…」统一显示短码，访客编号原文在 title 和详情栏里
+  const statusLabel = session.status === 'assigned' && session.assignedAgentId === agent.id
+    ? '由我接待'
+    : session.status === 'assigned' && session.assignedAgentName
+      ? `由 ${session.assignedAgentName} 接待`
+      : pill.label;
+  const closed = session.status === 'closed' || String(session.status) === 'resolved';
+  const sendLabel = closed ? '重开并发送' : session.assignedAgentId ? '发送' : '接手并发送';
   const shortName = visitorDisplayName(session.displayName);
 
   return (
@@ -187,10 +192,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           </span>
         </div>
         <div className="chat-head-actions">
-          <span className={`status-pill status-pill--${pill.tone}`} title={`${pill.label}${session.status === 'assigned' && session.assignedAgentName ? ` · ${session.assignedAgentName}` : ''}`}>
-            {pill.label}
-            {session.status === 'assigned' && session.assignedAgentName ? ` · ${session.assignedAgentName}` : ''}
-          </span>
+          <span className={`status-pill status-pill--${pill.tone}`} role="status" title={statusLabel}>{statusLabel}</span>
           <button
             className={`head-icon-btn${detailVisible ? ' active' : ''}`}
             aria-pressed={detailVisible}
@@ -207,27 +209,25 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           {status === 'error' ? (
             <div className="state-block">
               <Icon name="alert-triangle" size={24} style={{ color: '#f59e0b' }} />
-              <p>历史消息加载失败</p>
-              <button className="retry-btn" onClick={reload}>重试</button>
+              {connection === 'revoked' ? <p>已无权查看此会话</p> : <>
+                <p>历史消息加载失败</p>
+                <button className="retry-btn" onClick={reload}>重新加载消息</button>
+              </>}
             </div>
           ) : (
             <MessageList key={sessionId} messages={messages} customerName={shortName} status={status} currentAgentId={agent.id} />
           )}
-          {!session.assignedAgentId && session.status !== 'closed' && (
-            <div className="claim-hint-bar" role="status">
-              <Icon name="message-circle" size={15} />发送首条回复后，由你接待此会话。
-            </div>
-          )}
           <AgentAudit key={sessionId} sessionId={sessionId} tick={messages.length} />
-          <Composer sessionId={sessionId} agent={agent} onSent={applyServer} />
+          <Composer sessionId={sessionId} agent={agent} onSent={applyServer} sendLabel={sendLabel} readOnly={connection === 'revoked'} />
         </div>
         {detailVisible && (
           <>
             {detailOverlay && <div className="detail-overlay" aria-hidden="true" onClick={closeDetail} />}
             <SessionDetail
+              key={`${sessionId}:${session.status}:${session.assignedAgentId}`}
               session={session}
               onClose={hideDetail}
-              canResolve={canResolve}
+              canResolve={canResolve && !closed && connection !== 'revoked'}
               docked={docked}
             />
           </>

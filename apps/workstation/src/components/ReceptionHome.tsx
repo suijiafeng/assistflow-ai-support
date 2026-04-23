@@ -8,11 +8,11 @@ import './ReceptionHome.css';
 type Focus = 'waiting' | 'reply' | 'active' | 'bot';
 export interface ReceptionView { focus: Focus; keyword: string }
 
-const SECTIONS: Array<{ key: Focus; label: string; title: string; description: string; icon: 'inbox' | 'message-circle' | 'user' | 'zap'; empty: string }> = [
-  { key: 'waiting', label: '待接待', title: '等待人工接待', description: '先查看对话，发送首条回复后会话归入你的名下。', icon: 'inbox', empty: '当前没有等待人工的访客' },
-  { key: 'reply', label: '我的待回复', title: '需要你回复', description: '这些会话由你接待，访客发来了新消息。', icon: 'message-circle', empty: '你的会话都已回复' },
-  { key: 'active', label: '我的处理中', title: '正在跟进的会话', description: '你已回复，正在等待访客的进一步消息。', icon: 'user', empty: '当前没有正在跟进的会话' },
-  { key: 'bot', label: 'AI 接待中', title: '正在自动接待', description: '暂未转人工的对话，点开可查看回复和处理记录。', icon: 'zap', empty: '当前没有自动接待中的会话' },
+const SECTIONS: Array<{ key: Focus; label: string; title: string; empty: string }> = [
+  { key: 'waiting', label: '待接待', title: '等待人工接待', empty: '暂无等待接待的访客' },
+  { key: 'reply', label: '待我回复', title: '访客新消息', empty: '没有待回复的消息' },
+  { key: 'active', label: '我在跟进', title: '等待访客回复', empty: '暂无跟进中的会话' },
+  { key: 'bot', label: '自动接待', title: '自动接待中的会话', empty: '暂无自动接待的会话' },
 ];
 
 function preview(message: string): string {
@@ -60,15 +60,11 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
   return (
     <main className="reception" aria-label="接待总览" aria-busy={!ready}>
       <header className="reception-header">
-        <div>
-          <div className="reception-eyebrow">会话接待 <span>/</span> 工作概览</div>
-          <h1>接待总览</h1>
-          <p>待接待访客和你的进行中会话，集中在这里处理。</p>
-        </div>
+        <h1>接待总览</h1>
         {ready && nextSession && (
           <button className="reception-primary" type="button" onClick={() => onSelect(nextSession.sessionId)}>
             <Icon name="message-circle" size={17} />
-            {groups.reply.length ? '继续待回复会话' : '查看下一位访客'}
+            {groups.reply.length ? '查看待回复消息' : '查看下一位访客'}
           </button>
         )}
       </header>
@@ -76,18 +72,17 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
       <div className="reception-stats" aria-label="按接待状态筛选">
         {SECTIONS.map((item) => (
           <button key={item.key} type="button" className={`reception-stat${focus === item.key ? ' selected' : ''}`} aria-pressed={focus === item.key} onClick={() => onViewChange({ focus: item.key, keyword: '' })}>
-            <span className="reception-stat-label"><Icon name={item.icon} size={17} />{item.label}</span>
+            <span className="reception-stat-label">{item.label}</span>
             <span className="reception-stat-number">{ready ? groups[item.key].length : '—'}<small>位</small></span>
-            <span className="reception-stat-caption">{item.key === 'waiting' ? '已转人工 · 尚未认领' : item.key === 'reply' ? '访客已发送新消息' : item.key === 'active' ? '等待访客进一步回复' : '无需人工认领'}</span>
           </button>
         ))}
       </div>
 
-      {!connected && ready && <p className="reception-reconnecting" role="status"><Icon name="refresh" size={15} />实时连接正在恢复，会话列表会继续自动更新。</p>}
+      {!connected && ready && <p className="reception-reconnecting" role="status">实时连接中断，正在定时刷新会话</p>}
 
       <section className="reception-list" aria-labelledby="reception-list-heading">
         <div className="reception-list-head">
-          <div><h2 id="reception-list-heading">{section.title}<span>{ready ? groups[focus].length : '—'}</span></h2><p>{section.description}</p></div>
+          <h2 id="reception-list-heading">{section.title}</h2>
           <div className="reception-search">
             <Icon name="search" size={16} />
             <input aria-label="搜索总览中的访客或消息" placeholder="搜索访客或消息" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
@@ -96,7 +91,7 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
         </div>
 
         {!ready ? (
-          <div className="reception-loading" role="status"><Icon name="refresh" size={20} /><strong>正在同步会话</strong><span>连接成功后会自动显示当前可见的访客。</span></div>
+          <div className="reception-loading" role="status">正在同步会话…</div>
         ) : visible.length ? (
           <div className="reception-table-wrap">
             <table className="reception-table">
@@ -114,14 +109,13 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
             </table>
           </div>
         ) : (
-          <EmptyState icon={keyword.trim() ? 'search' : 'chat'} title={keyword.trim() ? '没有找到匹配的会话' : section.empty} hint={keyword.trim() ? '换个关键词，或清除搜索查看这个分类中的全部会话。' : focus === 'waiting' ? '访客请求转人工后，会出现在这里。你也可以查看其他分类。' : '有新的会话变化时，这里会自动更新。'} action={keyword.trim() ? { label: '清除搜索', onClick: () => setKeyword('') } : undefined} />
+          <EmptyState compact icon={keyword.trim() ? 'search' : 'chat'} title={keyword.trim() ? '没有匹配的会话' : section.empty}
+            action={keyword.trim() ? { label: '清除搜索', onClick: () => setKeyword('') } : undefined} />
         )}
-        {ready && <footer className="reception-list-foot"><span>{keyword.trim() ? `匹配 ${visible.length} 位，共 ${groups[focus].length} 位` : '仅显示当前账号有权查看的会话'}</span><span>{focus === 'waiting' ? '紧急优先 · 按最近更新排序' : '按最近更新排序'}</span></footer>}
-      </section>
-
-      <section className="reception-guide" aria-label="接待提示">
-        <span className="reception-guide-icon"><Icon name="message-circle" size={21} /></span>
-        <div><h2>查看上下文，再开始回复</h2><p>打开会话可以看到历史消息、访客信息和跟进事项。发送首条回复后开始人工接待，自动回复会暂停。</p></div>
+        {ready && visible.length > 0 && <footer className="reception-list-foot">
+          <span>{keyword.trim() ? `匹配 ${visible.length} 位，共 ${groups[focus].length} 位` : ''}</span>
+          <span>{focus === 'waiting' ? '紧急优先，最近更新的排在前面' : '按最近更新时间排序'}</span>
+        </footer>}
       </section>
     </main>
   );

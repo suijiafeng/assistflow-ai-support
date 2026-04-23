@@ -116,13 +116,8 @@ export default `
 .handoff-bar button { border: 1px solid var(--afw-brand); background: #fff; color: var(--afw-brand); border-radius: 8px;
   padding: 6px 10px; font-size: 14px; cursor: pointer; white-space: nowrap; }
 .handoff-bar button:disabled { opacity: .5; cursor: not-allowed; }
-.handoff-bar.queue { justify-content: flex-start; background: #fff7ed; color: #9a3412; }
-/* 排队点：出现时闪 3 下提示状态变了，之后静止，不在角落里一直闪 */
-.queue-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #f97316;
-  animation: afw-queue-pulse 1.2s ease-in-out 3; }
-@keyframes afw-queue-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .35; transform: scale(.8); } }
+.handoff-bar.save-warning { background: #fff7ed; color: #9a3412; }
 @media (prefers-reduced-motion: reduce) {
-  .queue-dot { animation: none; }
   /* 「正在输入」不再闪烁：三个点按深浅静态排开，仍看得出是输入中 */
   .typing-dots i { animation: none; }
   .typing-dots i:nth-child(1) { opacity: .4; }
@@ -165,8 +160,8 @@ textarea::placeholder { color: #75817e; }
 .md-pre code { background: none; padding: 0; font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.imgs img { max-width: 140px; max-height: 140px; border-radius: 12px; cursor: pointer; display: block; }
-.image-link { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.imgs img { width: 140px; max-width: 100%; height: 104px; object-fit: contain; display: block; background: #eef1ef; }
+.image-link { display: block; max-width: 100%; overflow: hidden; border-radius: 8px; }
 .toolbar { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .tool { background: transparent; border: none; font-size: 18px; cursor: pointer; line-height: 1; color: #6c6f72;
   width: 34px; height: 34px; padding: 0; flex-shrink: 0; border-radius: 8px; transition: background .15s;
@@ -180,16 +175,11 @@ textarea::placeholder { color: #75817e; }
   color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; }
 .key-invalid-bar { margin: 4px 0; padding: 10px 12px; font-size: 14px; line-height: 1.5;
   color: #dc2626; background: #fef2f2; border: 1px solid #fef2f2; border-radius: 8px; }
-.welcome { margin: 25px 2px 24px; }
-.welcome-label { font-size: 12px; color: var(--afw-brand); font-weight: 600; }
-.welcome h2 { margin: 8px 0 10px; font-size: 24px; line-height: 1.4; letter-spacing: -.5px; color: #243230; font-weight: 600; }
-.welcome p { margin: 0; font-size: 14px; line-height: 1.8; color: #667470; }
-.quick-chips { margin: 0 2px; }
-.quick-chips-label { display: block; font-size: 12px; color: #667470; margin: 0 0 10px; }
-.quick-chips-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.quick-chip { border: 1px solid #dce3e1; background: #fff; color: #33443f; border-radius: 8px;
-  padding: 9px 12px; font-size: 14px; cursor: pointer; font-family: inherit; transition: background .12s, border-color .12s; }
-.quick-chip:hover { background: var(--afw-brand-soft); border-color: var(--afw-brand); }
+.quick-questions { margin: 16px 0; }
+.quick-questions h2 { margin: 0 0 8px; font-size: 16px; line-height: 1.5; font-weight: 600; }
+.quick-questions button { display: block; width: 100%; min-height: 46px; padding: 10px 0; cursor: pointer;
+  text-align: left; font-size: 14px; line-height: 1.5; color: #33443f; background: transparent; border: 0; border-bottom: 1px solid #e6ebe9; }
+.quick-questions button:hover, .quick-questions button:focus-visible { color: var(--afw-brand); background: var(--afw-brand-soft); }
 .previews { display: flex; gap: 8px; padding: 8px 10px 0; flex-wrap: wrap; }
 .thumb { position: relative; }
 .thumb img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid #e2e8f0; }
@@ -230,16 +220,14 @@ textarea::placeholder { color: #75817e; }
 .afw.mobile .tool { height: 36px; }
 .afw.mobile .tool:not(.handoff-tool) { width: 36px; }
 .afw.mobile .quick-pop { left: 12px; right: 12px; max-width: none; }
-.afw.mobile .handoff-bar:not(.queue) { align-items: flex-start; flex-wrap: wrap; }
+.afw.mobile .handoff-bar { align-items: flex-start; flex-wrap: wrap; }
 .agent-card { width: 100%; margin-top: 4px; padding: 14px; border: 1px solid #d5e0dc; border-radius: 10px; background: #fff; color: #243230; overflow-wrap: anywhere; }
 .bubble + .agent-card { margin-top: 10px; }
 .agent-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-.agent-card-label { font-size: 12px; color: #667470; }
-.agent-card-status { padding: 3px 7px; border-radius: 5px; font-size: 12px; line-height: 1.4; color: #667470; background: #f0f3f1; }
+.agent-card-status { flex-shrink: 0; padding: 3px 7px; border-radius: 5px; font-size: 12px; line-height: 1.4; color: #57645f; }
 .agent-card--pending .agent-card-status { color: #94600a; background: #fff6e4; }
-.agent-card--success .agent-card-status { color: #0f766e; background: #e6f7f5; }
 .agent-card--error .agent-card-status { color: #b42318; background: #fff0ed; }
-.agent-card-title { font-size: 16px; line-height: 1.5; font-weight: 600; margin: 0 0 7px; }
+.agent-card-title { font-size: 16px; line-height: 1.5; font-weight: 500; margin: 0; }
 .agent-card p { margin: 0; font-size: 14px; line-height: 1.7; }
 .agent-card-summary { color: #52635f; }
 .agent-demo { display: inline-block; padding: 4px 0; font-size: 12px; color: #94600a; margin-top: 7px; }
