@@ -2,6 +2,7 @@ import React, { memo, useCallback, useLayoutEffect, useRef, useState } from 'rea
 import { previewImage } from '@assistflow/shared';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
+import { visitorAvatar } from '../ui/visitorAvatar.js';
 import Icon from '../ui/Icon.js';
 import { agentStatus, agentToolLabel } from '../ui/agentLabels.js';
 
@@ -10,8 +11,16 @@ function agentLabel(m: UiMessage): string {
   return m.agentRole === 'admin' ? `管理员 · ${name}` : name;
 }
 
-function avatarText(m: UiMessage, mine: boolean): string {
-  if (m.from === 'customer') return '访';
+function dayLabel(value: string, today: Date): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  if (date.toDateString() === today.toDateString()) return '今天';
+  const year = date.getFullYear() === today.getFullYear() ? '' : `${date.getFullYear()}年`;
+  return `${year}${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+function avatarText(m: UiMessage, mine: boolean, who: string): string {
+  if (m.from === 'customer') return visitorAvatar(who);
   if (m.from === 'ai') return 'AI';
   if (mine) return '我';
   if (m.agentRole === 'admin') return '管';
@@ -42,7 +51,7 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
   const otherAgent = m.from === 'agent' && !mine;
   return (
     <div className={`row ${m.from}${otherAgent ? ' other-agent' : ''}`}>
-      <div className={`avatar ${m.from}${otherAgent ? ' other' : ''}${m.agentRole === 'admin' && otherAgent ? ' admin' : ''}`} aria-hidden="true">{avatarText(m, mine)}</div>
+      <div className={`avatar ${m.from}${otherAgent ? ' other' : ''}${m.agentRole === 'admin' && otherAgent ? ' admin' : ''}`} aria-hidden="true">{avatarText(m, mine, who)}</div>
       <div className="col">
         <div className="message-meta"><span>{mine ? '我' : who}</span>{time && <time className="message-time" dateTime={m.createdAt}>{time}</time>}</div>
         {(!m.agentAction || m.content !== m.agentAction.summary || Boolean(m.attachments?.length)) && <div className="bubble">
@@ -103,6 +112,7 @@ export default function MessageList({ messages, customerName, status = 'ready', 
   const [atBottom, setAtBottom] = useState(true);
   const [firstId, setFirstId] = useState<string>();
   const previousHeight = useRef<number | null>(null);
+  const today = new Date();
   const pageSize = 80;
   const start = firstId ? Math.max(0, messages.findIndex(m => m.id === firstId)) : Math.max(0, messages.length - pageSize);
 
@@ -135,9 +145,16 @@ export default function MessageList({ messages, customerName, status = 'ready', 
           setAtBottom(false);
           setFirstId(messages[Math.max(0, start - pageSize)].id);
         }}>查看更早的消息 · 还有 {start} 条</button>}
-        {messages.slice(start).map((m) => (
-          <MessageRow key={m.id} m={m} customerName={customerName} currentAgentId={currentAgentId} />
-        ))}
+        {messages.slice(start).map((m, index) => {
+          const day = dayLabel(m.createdAt, today);
+          const previous = index ? dayLabel(messages[start + index - 1].createdAt, today) : '今天';
+          return (
+            <React.Fragment key={m.id}>
+              {day && day !== previous && <div className="message-day">{day}</div>}
+              <MessageRow m={m} customerName={customerName} currentAgentId={currentAgentId} />
+            </React.Fragment>
+          );
+        })}
         {!messages.length && status === 'ready' && (
           <div className="empty"><Icon name="message-circle" size={28} style={{ opacity: .4, marginBottom: 4 }} />暂无消息，等待访客发起咨询</div>
         )}

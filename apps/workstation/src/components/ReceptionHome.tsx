@@ -1,15 +1,16 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
 import { fmtTime, intentText, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
+import { visitorAvatar } from '../ui/visitorAvatar.js';
 import './ReceptionHome.css';
 
 type Focus = 'waiting' | 'reply' | 'active' | 'bot';
 export interface ReceptionView { focus: Focus; keyword: string }
 
 const SECTIONS: Array<{ key: Focus; label: string; title: string; empty: string }> = [
-  { key: 'waiting', label: '待接待', title: '等待人工接待', empty: '暂无等待接待的访客' },
+  { key: 'waiting', label: '待接待', title: '接待队列', empty: '暂无等待接待的访客' },
   { key: 'reply', label: '待我回复', title: '访客新消息', empty: '没有待回复的消息' },
   { key: 'active', label: '我在跟进', title: '等待访客回复', empty: '暂无跟进中的会话' },
   { key: 'bot', label: '自动接待', title: '自动接待中的会话', empty: '暂无自动接待的会话' },
@@ -39,7 +40,12 @@ interface ReceptionHomeProps {
 
 export default function ReceptionHome({ sessions, agent, ready, connected, onSelect, view, onViewChange }: ReceptionHomeProps) {
   const { focus, keyword } = view;
+  const searchInput = useRef<HTMLInputElement>(null);
   const setKeyword = (keyword: string) => onViewChange({ ...view, keyword });
+  const clearSearch = () => {
+    setKeyword('');
+    searchInput.current?.focus();
+  };
   const groups = useMemo(() => {
     const open = sessions.filter((s) => s.status !== 'closed' && String(s.status) !== 'resolved');
     const mine = open.filter((s) => s.assignedAgentId === agent.id && !isAwaitingHuman(s));
@@ -55,7 +61,9 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
     const query = keyword.trim().toLowerCase();
     return groups[focus].filter((s) => !query || [s.displayName, visitorDisplayName(s.displayName), s.lastMessage, s.inquiryId || '', intentText(s.lastIntent)].some((value) => value.toLowerCase().includes(query)));
   }, [groups, focus, keyword]);
-  const nextSession = groups.reply[0] || groups.waiting[0];
+  const nextSession = keyword.trim() ? visible[0] : groups.reply[0] || groups.waiting[0];
+  const shortcutIsReply = keyword.trim() ? focus === 'reply' : groups.reply.length > 0;
+  const urgentCount = focus === 'waiting' ? visible.filter(isUrgentSession).length : 0;
 
   return (
     <main className="reception" aria-label="接待总览" aria-busy={!ready}>
@@ -64,7 +72,7 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
         {ready && nextSession && (
           <button className="reception-primary" type="button" onClick={() => onSelect(nextSession.sessionId)}>
             <Icon name="message-circle" size={17} />
-            {groups.reply.length ? '查看待回复消息' : '查看下一位访客'}
+            <span>{shortcutIsReply ? '去回复' : '查看'} {visitorDisplayName(nextSession.displayName)}</span>
           </button>
         )}
       </header>
@@ -82,11 +90,20 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
 
       <section className="reception-list" aria-labelledby="reception-list-heading">
         <div className="reception-list-head">
-          <h2 id="reception-list-heading">{section.title}</h2>
+          <h2 id="reception-list-heading">
+            {section.title}
+            {ready && urgentCount > 0 && <span className="reception-priority-count">紧急 {urgentCount} 位</span>}
+          </h2>
           <div className="reception-search">
             <Icon name="search" size={16} />
-            <input aria-label="搜索总览中的访客或消息" placeholder="搜索访客或消息" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-            {keyword && <button type="button" aria-label="清除总览搜索" onClick={() => setKeyword('')}><Icon name="x" size={15} /></button>}
+            <input ref={searchInput} aria-label="搜索总览中的访客或消息" placeholder="搜索访客、消息或咨询内容" value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === 'Escape' && keyword) clearSearch();
+                if (event.key === 'Enter' && ready && keyword.trim() && visible.length === 1) onSelect(visible[0].sessionId);
+              }} />
+            {keyword && <button type="button" aria-label="清除总览搜索" onClick={clearSearch}><Icon name="x" size={15} /></button>}
           </div>
         </div>
 
@@ -100,17 +117,19 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
                 const name = visitorDisplayName(session.displayName);
                 const urgent = isUrgentSession(session);
                 return <tr key={session.sessionId}>
-                  <td><div className="reception-person"><span className={`reception-avatar${urgent ? ' attention' : ''}`} aria-hidden="true">{name.startsWith('访客 ') ? name.slice(-2) : name.slice(0, 1)}</span><div><strong>{name}</strong><span>{intentText(session.lastIntent)}</span></div></div></td>
+                  <td><div className="reception-person"><span className="reception-avatar" aria-hidden="true">{visitorAvatar(name)}</span><div><strong>{name}</strong><span>{intentText(session.lastIntent)}</span></div></div></td>
                   <td><div className="reception-message">{urgent && <span className="reception-urgent">紧急</span>}<span>{preview(session.lastMessage) || '暂无消息'}</span></div></td>
                   <td className="reception-updated"><time dateTime={session.updatedAt}>{lastUpdated(session.updatedAt)}</time></td>
-                  <td className="reception-open-cell"><button type="button" className="reception-open" aria-label={`查看${name}的会话`} onClick={() => onSelect(session.sessionId)}>查看会话</button></td>
+                  <td className="reception-open-cell"><button type="button" className="reception-open" aria-label={focus === 'reply' ? `去回复 ${name}` : `查看会话 ${name}`} onClick={() => onSelect(session.sessionId)}>
+                    {focus === 'reply' ? '去回复' : '查看会话'}
+                  </button></td>
                 </tr>;
               })}</tbody>
             </table>
           </div>
         ) : (
           <EmptyState compact icon={keyword.trim() ? 'search' : 'chat'} title={keyword.trim() ? '没有匹配的会话' : section.empty}
-            action={keyword.trim() ? { label: '清除搜索', onClick: () => setKeyword('') } : undefined} />
+            action={keyword.trim() ? { label: '清除搜索', onClick: clearSearch } : undefined} />
         )}
         {ready && visible.length > 0 && <footer className="reception-list-foot">
           <span>{keyword.trim() ? `匹配 ${visible.length} 位，共 ${groups[focus].length} 位` : ''}</span>

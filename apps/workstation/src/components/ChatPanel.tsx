@@ -22,7 +22,7 @@ const CONNECTION_LABEL: Record<ConnectionStatus, string> = {
 
 const STATUS_PILL: Record<string, { label: string; tone: string }> = {
   bot: { label: '自动接待中', tone: 'ai' },
-  waiting_human: { label: '待人工', tone: 'warn' },
+  waiting_human: { label: '待接待', tone: 'warn' },
   assigned: { label: '人工接待', tone: 'human' },
   closed: { label: '已结束', tone: 'muted' },
   resolved: { label: '已结束', tone: 'muted' },
@@ -167,7 +167,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
   const pill = STATUS_PILL[session.status] || STATUS_PILL.bot;
   const host = pageHost(session.visitor?.pageUrl);
   const statusLabel = session.status === 'assigned' && session.assignedAgentId === agent.id
-    ? '由我接待'
+    ? (session.lastMessageRole === 'user' ? '待我回复' : '由我接待')
     : session.status === 'assigned' && session.assignedAgentName
       ? `由 ${session.assignedAgentName} 接待`
       : pill.label;
@@ -181,7 +181,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
         <div className="chat-head-main">
           <button
             className="chat-head-name"
-            title={`${session.displayName}（${detailVisible ? '点击收起详情' : '点击查看会话详情'}）`}
+            title={`${session.displayName}（${detailVisible ? '收起详情' : '查看会话详情'}）`}
             onClick={toggleDetail}
           >
             {shortName}

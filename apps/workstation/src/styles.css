@@ -223,33 +223,33 @@ button { font-family: inherit; }
 .head-icon-btn.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-hover); }
 .list-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .msgs { flex: 1; overflow-y: auto; padding: 20px 24px; background: #f7f9fa; overflow-anchor: none; }
-.row { margin: 0 0 24px; display: flex; flex-direction: row; align-items: flex-start; gap: 10px; }
+.message-day { margin: 8px 0 16px; text-align: center; font-size: 12px; color: #65737e; }
+.row { margin: 0 0 16px; display: flex; flex-direction: row; align-items: flex-start; gap: 8px; }
 .row.customer { flex-direction: row; }
 .row.ai, .row.agent { flex-direction: row-reverse; }
 .row.system { justify-content: center; }
 .row.system .bubble { background: #edf1f2; color: var(--ink-3); font-size: 13px; border-radius: 6px; box-shadow: none; padding: 6px 12px; }
 .avatar { flex-shrink: 0; width: 32px; height: 32px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; color: #fff; background: #989a9e; }
-.avatar.customer { background: #6c6f72; }
+.avatar.customer { border-radius: 50%; background: #e7edf1; color: #415866; }
 .avatar.ai { background: var(--accent-soft); color: var(--accent-hover); }
-.avatar.agent { background: var(--accent); }
+.avatar.agent { background: var(--accent-hover); }
 .col { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 80%; }
 .row.ai .col, .row.agent .col { align-items: flex-end; }
 .meta { font-size: 12px; color: var(--ink-4); margin-bottom: 4px; }
-.message-meta { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 12px; color: #59636e; }
-.message-time { color: #7c8692; font-variant-numeric: tabular-nums; }
-.bubble { position: relative; max-width: 100%; padding: 12px 15px; border-radius: 10px; font-size: 16px; line-height: 1.7; word-break: break-word; }
-.customer .bubble { background: #edf0f3; color: var(--ink); border-top-left-radius: 3px; }
+.message-meta { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 12px; color: #4f5e69; }
+.message-time { color: #65737e; font-variant-numeric: tabular-nums; }
+.bubble { position: relative; max-width: 100%; padding: 10px 14px; border-radius: 10px; font-size: 15px; line-height: 1.6; word-break: break-word; }
+.customer .bubble { background: #fff; border: 1px solid #dfe5e8; color: var(--ink); border-top-left-radius: 3px; }
 .ai .bubble { background: #fff; border: 1px solid #e2e8e7; color: var(--ink); border-top-right-radius: 3px; }
-.agent .bubble { background: var(--accent); color: #fff; border-top-right-radius: 4px; }
+.agent .bubble { background: #d4f2e9; color: #153d36; border-top-right-radius: 4px; }
 .bubble a { color: var(--accent-hover); text-decoration: underline; word-break: break-all; }
-.agent .bubble a { color: #fff; }
-.agent .bubble .md-code { background: rgba(255,255,255,.18); }
-/* 不是自己发的客服消息（管理员插话 / 同事的回复）：同在右侧，但用浅色气泡并写明发送者 */
+.agent .bubble a { color: #095d55; }
+.agent .bubble .md-code { background: rgba(15,118,110,.08); }
+/* 同事和管理员的回复保留发送人，避免交接时混淆。 */
 .avatar.agent.other { background: var(--st-active-fg); }
 .avatar.agent.admin { background: #475569; }
-.row.other-agent .bubble { background: var(--st-active-bg); color: var(--ink); }
+.row.other-agent .bubble { background: #e8eef4; color: var(--ink); }
 .row.other-agent .bubble a { color: var(--accent-hover); }
-.row.other-agent .bubble .md-code { background: rgba(15,118,110,.08); }
 .txt { white-space: pre-wrap; }
 .time { font-size: 14px; color: #989a9e; margin: 4px 4px 0; }
 .row.ai .time, .row.agent .time { text-align: right; }
