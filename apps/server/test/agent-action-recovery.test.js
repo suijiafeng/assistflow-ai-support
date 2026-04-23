@@ -48,6 +48,17 @@ for (const status of ['assigned', 'closed']) {
   });
 }
 
+test('保存确认结果失败时，复查同一张卡仍有警告，不再执行操作', async () => {
+  const h = harness();
+  h.sessions.store.saveConversation = async (_id, _messages, receipt) => { receipt.failed = true; };
+  const first = await h.decide();
+  const again = await h.decide();
+  assert.equal(first.saveWarning, 'failed');
+  assert.equal(again.alreadyHandled, true);
+  assert.equal(again.saveWarning, 'failed');
+  assert.equal(h.notifications.length, 1);
+});
+
 test('丢失的待确认卡取消也结束等待，不误报订单已修改或已取消', async () => {
   const h = harness();
   const result = await h.decide('old-action', 'cancel');

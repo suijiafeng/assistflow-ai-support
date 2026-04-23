@@ -24,12 +24,12 @@ const deferred = () => {
 const imageFile = (name) => ({ name, type: 'image/png', size: 100 });
 const imageData = (name) => ({ id: name, name, type: 'image/png', dataUrl: `data:image/png;base64,${name}` });
 
-function createComposer() {
+function createComposer(overrides = {}) {
   const slots = [], requests = [], reads = [], callbacks = [], toasts = [], focus = [];
   const storage = new Map(), frames = new Map();
   let cursor = 0, frameId = 0, dirty = true, mounted = true, lateWrites = 0;
   let layoutEffects = [], passiveEffects = [], tree;
-  let props = { sessionId: 'A', agent: { id: 'agent-1', name: '客服' }, onSent: (messages) => callbacks.push({ session: 'A', messages }) };
+  let props = { sessionId: 'A', agent: { id: 'agent-1', name: '客服' }, sendLabel: '接手并发送', onSent: (messages) => callbacks.push({ session: 'A', messages }), ...overrides };
 
   const effect = (callback, deps, layout) => {
     const index = cursor++;
@@ -147,10 +147,12 @@ function createComposer() {
     draft: (session, agent = 'agent-1') => drafts.loadDraft(agent, session),
     text: () => textarea().props.value,
     busy: () => sendButton().props['aria-busy'],
+    disabled: () => sendButton().props.disabled,
+    label: () => sendButton().props.children[0],
     attachments: () => nodes().filter((node) => node.type === 'img').map((node) => node.props.alt),
     changeText(value) { textarea().props.onChange({ target: { value } }); flush(); },
     switchTo(sessionId, agentId = 'agent-1') {
-      props = { sessionId, agent: { id: agentId, name: '客服' }, onSent: (messages) => callbacks.push({ session: sessionId, messages }) };
+      props = { ...props, sessionId, agent: { id: agentId, name: '客服' }, onSent: (messages) => callbacks.push({ session: sessionId, messages }) };
       dirty = true; flush();
     },
     send() { const pending = sendButton().props.onClick(); flush(); return pending; },
@@ -162,6 +164,63 @@ function createComposer() {
     lateWrites: () => lateWrites,
   };
 }
+
+test('首条回复在附件读取完成后才能接手，权限撤回时也不能用 Enter 发送', async () => {
+  const app = createComposer();
+  assert.equal(app.label(), '接手并发送');
+  assert.equal(app.disabled(), true);
+  app.changeText('我来处理');
+  app.pick(imageFile('screenshot'));
+  assert.equal(app.disabled(), true);
+  await app.send();
+  assert.equal(app.requests.length, 0);
+  await app.completeRead(0);
+  assert.equal(app.disabled(), false);
+  const sending = app.send();
+  assert.equal(app.requests[0].body.attachments.length, 1);
+  app.requests[0].resolve({ messages: [] });
+  await sending;
+  const revoked = createComposer({ readOnly: true });
+  revoked.changeText('保留草稿');
+  assert.equal(revoked.disabled(), true);
+  await revoked.send();
+  assert.equal(revoked.requests.length, 0);
+  assert.equal(revoked.draft('A'), '保留草稿');
+});
+
+test('超限或读取失败的附件不能悄悄丢失，也不会阻止重试', async () => {
+  const app = createComposer();
+  app.pick({ ...imageFile('large'), size: 750 * 1024 + 1 });
+  assert.equal(app.reads.length, 0);
+  assert.match(app.toasts[0][0], /750 KB/);
+  app.pick(imageFile('broken'));
+  app.reads[0].reject(new Error('read error'));
+  await new Promise(setImmediate);
+  app.flush();
+  assert.equal(app.busy(), false);
+  assert.match(app.toasts[1][0], /读取失败/);
+  app.pick(imageFile('valid'));
+  await app.completeRead(1);
+  assert.deepEqual(app.attachments(), ['valid']);
+});
+
+test('已发送但记录保存失败或尚未确认，提示勿重发并正常清理草稿', async () => {
+  for (const saveWarning of ['failed', 'pending']) {
+    const app = createComposer();
+    app.changeText('已收到');
+    const sending = app.send();
+    app.requests[0].resolve({ messages: [{ content: '已收到' }], saveWarning });
+    await sending;
+    app.flush();
+    assert.equal(app.text(), '');
+    assert.equal(app.draft('A'), '');
+    assert.equal(app.callbacks.length, 1);
+    assert.match(app.toasts[0][0], /已发送.*请勿重发/);
+    assert.equal(app.toasts[0][1], 'warning');
+    await app.send();
+    assert.equal(app.requests.length, 1);
+  }
+});
 
 test('A 发送结束不能清掉 B 草稿、结束 B 的发送状态或注入 A 消息', async () => {
   const app = createComposer();

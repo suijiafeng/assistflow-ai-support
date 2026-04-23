@@ -194,3 +194,66 @@ test('模型超时降级，租户关掉的工具不会执行', async () => {
   assert.equal(timed.degraded, true);
   assert.match(timed.text, /普通方式/);
 });
+
+test('普通建单关联当前工具返回的工单并传入回执，后续对话不沿用旧单', async () => {
+  const { agent, tickets } = harness();
+  const receipt = { failed: false, writes: [] };
+  const ticket = { id: 'T-REUSED', status: 'open', notes: [{ text: '内部备注' }] };
+  let received;
+  tickets.create = (_params, value) => { received = value; return ticket; };
+  const context = { sessionId: 'v-create', tenantKey: null };
+  const turn = await agent.handleUtterance({ ...context, message: '请建工单', receipt });
+  assert.equal(turn.ticket, ticket);
+  assert.equal(turn.handoff, false);
+  assert.equal(received, receipt);
+  assert.doesNotMatch(turn.reply, /内部备注/);
+  const next = await agent.handleUtterance({ ...context, message: '查询订单' });
+  assert.equal(next.ticket, null);
+});
+
+test('转人工后模型异常，保留排队状态和转人工对应工单，模型只收到公开字段', async () => {
+  const requests = [];
+  const client = { chat: { completions: { async create(body) {
+    requests.push(body);
+    if (requests.length > 1) throw new Error('模拟模型流中断');
+    const tool_calls = ['transfer_human', 'create_ticket'].map((name, i) => ({
+      id: 'c' + i, type: 'function', function: { name, arguments: '{"reason":"核对报价"}' },
+    }));
+    return { choices: [{ message: { content: null, tool_calls } }] };
+  } } } };
+  const ai = { clientForModel: () => client, connectionFor: () => ({ model: 'test' }) };
+  const receipt = { failed: false, writes: [] };
+  const main = { id: 'T-HUMAN', status: 'open', notes: [{ text: '内部备注' }] };
+  const other = { id: 'T-OTHER', status: 'open', ownerAgentName: '内部经办人' };
+  const received = [];
+  const tickets = { create({ intent }, value) {
+    received.push(value);
+    return intent === 'human_handoff' ? main : other;
+  } };
+  const agent = new AgentService(tickets, new AgentActionService(), new AgentAuditService(), ai);
+  const turn = await agent.handleUtterance({ sessionId: 'v-route', tenantKey: null, message: '需要协助', receipt });
+  assert.equal(turn.handoff, true);
+  assert.equal(turn.degraded, true);
+  assert.equal(turn.ticket, main);
+  assert.match(turn.reply, /T-HUMAN/);
+  assert.equal(received.length, 2);
+  assert.ok(received.every(value => value === receipt));
+  assert.doesNotMatch(JSON.stringify(requests), /内部备注|内部经办人|writes/);
+  const results = requests[1].messages.filter(m => m.role === 'tool').map(m => JSON.parse(m.content.split('\n')[1]));
+  assert.deepEqual(results, [{ ticketId: main.id }, { ticketId: other.id, status: 'open' }]);
+});
+
+test('确认执行时传入本次回执，只创建一次工单', async () => {
+  const { agent, actions, tickets } = harness();
+  const receipt = { failed: false, writes: [] };
+  const ticket = { id: 'T-CONFIRMED', status: 'open' };
+  const received = [];
+  tickets.create = (_params, value) => { received.push(value); return ticket; };
+  const action = actions.create({ sessionId: 'v-check', tool: 'create_ticket', title: '确认创建工单',
+    summary: '跟进报价', args: { reason: '核对报价' }, demo: false });
+  const input = { sessionId: action.sessionId, actionId: action.id, tenantKey: null, message: '确认', decision: 'confirm', receipt };
+  assert.equal((await agent.decide(input)).ticket, ticket);
+  assert.equal((await agent.decide(input)).alreadyHandled, true);
+  assert.equal(received.length, 1);
+  assert.equal(received[0], receipt);
+});

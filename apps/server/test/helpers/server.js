@@ -76,7 +76,7 @@ export async function startServer(env = {}) {
     return { status: res.status, body: json, data: json?.data ?? json };
   };
 
-  const login = await request('POST', '/api/auth/login', { agentNo: '9527', password: '123456' });
+  const login = await request('POST', '/api/auth/login', { agentNo: '9527', password: env.ASSISTFLOW_INITIAL_ADMIN_PASSWORD || '123456' });
   const agentToken = login.data.token;
   const siteKey = `e2e-${Date.now()}`;
   const created = await request('POST', '/api/widget-keys', { key: siteKey, name: 'e2e' }, { authorization: `Bearer ${agentToken}` });

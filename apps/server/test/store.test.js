@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { newDb } from 'pg-mem';
 import { createStore } from '../dist/store/store.js';
+import { StoreService } from '../dist/store/store.service.js';
+import { SessionsService } from '../dist/sessions/sessions.service.js';
+import { SessionsController } from '../dist/sessions/sessions.controller.js';
 import { resetAlertCooldownForTest } from '../dist/store/alert.js';
 
 // 用 pg-mem 模拟 Postgres，无需真实数据库即可验证存储层。
@@ -12,6 +15,53 @@ function freshStore() {
   return createStore({ pool: new Pool() });
 }
 
+test('生产启动读取失败时停止服务，开发环境仍可回退内存', async (t) => {
+  const { NODE_ENV, DB_DRIVER } = process.env;
+  t.after(() => {
+    for (const [key, value] of Object.entries({ NODE_ENV, DB_DRIVER })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.DB_DRIVER = 'memory';
+  for (const env of ['production', 'development']) {
+    process.env.NODE_ENV = env;
+    const service = new StoreService();
+    let closed = false;
+    service.store.loadAll = async () => { throw new Error('模拟存储故障'); };
+    service.store.close = async () => { closed = true; };
+    if (env === 'production') {
+      await assert.rejects(service.onModuleInit(), /服务未启动/);
+    } else {
+      await service.onModuleInit();
+      assert.equal(service.enabled, false);
+    }
+    assert.equal(closed, true);
+  }
+});
+
+test('同一会话按调用顺序写入和删除，其他会话可继续写入，关闭时等候队列', async () => {
+  const calls = [];
+  let release;
+  const slow = new Promise((resolve) => { release = resolve; });
+  const store = createStore({ pool: {
+    async query(_sql, [id, body]) {
+      const action = body ? JSON.parse(body)[0].id : 'delete';
+      if (action === 'first') await slow;
+      calls.push([id, action]);
+    },
+  } });
+  void store.saveConversation('a', [{ id: 'first' }]);
+  void store.saveConversation('a', [{ id: 'second' }]);
+  void store.deleteConversation('a');
+  await store.saveConversation('b', [{ id: 'independent' }]);
+  assert.deepEqual(calls, [['b', 'independent']]);
+  const closing = store.close();
+  release();
+  await closing;
+  assert.deepEqual(calls.slice(1), [['a', 'first'], ['a', 'second'], ['a', 'delete']]);
+});
+
 test('未配置 DATABASE_URL 时回退为 no-op 存储', async () => {
   const store = createStore({ connectionString: null });
   assert.equal(store.enabled, false);
@@ -20,6 +70,30 @@ test('未配置 DATABASE_URL 时回退为 no-op 存储', async () => {
   // no-op 方法不应抛错
   await store.saveSession({ sessionId: 's1' });
   await store.saveTicket({ id: 't1' });
+});
+
+test('客服回复已推送但消息快照失败，单独提示保存失败，后续正常回复不受影响', async () => {
+  const store = freshStore();
+  await store.init();
+  const sessions = new SessionsService(store);
+  sessions.setSession(sessions.createEmptySession('reply'));
+  const notified = [];
+  const controller = new SessionsController(sessions, {
+    advanceTicketOnFirstReply: () => null,
+    notify: (id) => notified.push(sessions.getMessages(id).at(-1).content),
+  });
+  const req = { agent: { id: 'agent', name: '测试客服', role: 'agent' } };
+  // 模拟该条消息快照写入失败，其余表仍可正常写入。
+  const save = store.saveConversation;
+  store.saveConversation = async (_id, _messages, receipt) => { receipt.failed = true; };
+  const first = await controller.postMessage('reply', { content: '已收到' }, req);
+  assert.equal(first.saveWarning, 'failed');
+  assert.equal(first.messages.length, 1);
+  store.saveConversation = save;
+  const second = await controller.postMessage('reply', { content: '正在处理' }, req);
+  assert.equal(second.saveWarning, undefined);
+  assert.deepEqual(notified, ['已收到', '正在处理']);
+  assert.deepEqual((await store.getConversation('reply')).map((m) => m.content), notified);
 });
 
 test('init 建表后可写入并重新载入 session/conversation/ticket', async () => {
@@ -135,7 +209,9 @@ test('写入失败触发 webhook 告警，冷却期内不重复触发', async ()
   resetAlertCooldownForTest();
   process.env.ALERT_WEBHOOK_URL = `http://127.0.0.1:${port}`;
   try {
-    await store.saveSession({ sessionId: 's1' }); // 第一次失败 → 应触发一次告警
+    const receipt = { writes: [], failed: false };
+    await store.saveSession({ sessionId: 's1' }, receipt);
+    assert.equal(receipt.failed, true);
     await store.saveSession({ sessionId: 's2' }); // 冷却期内的第二次失败 → 不应重复触发
     await new Promise((resolve) => setTimeout(resolve, 100)); // 等待 fire-and-forget 的 fetch 落地
 

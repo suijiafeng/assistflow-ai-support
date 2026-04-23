@@ -41,7 +41,8 @@ test('A1：「转人工」不经过 Agent，一定建跟进事项并进入待接
   assert.ok(res.data.ticket?.id, '应建跟进事项');
   assert.equal(res.data.session.status, 'waiting_human');
   const sent = mock.requests.slice(before);
-  assert.equal(sent.some((b) => b.tools), false, '转人工不应请求 Agent');
+  assert.equal(sent.length, 0, '明确要求人工时不等模型回复');
+  assert.ok(res.data.reply.includes(res.data.ticket.id));
 });
 
 test('A1：模型没调工具只回了文字，交回 FAQ + 人设流程', async () => {

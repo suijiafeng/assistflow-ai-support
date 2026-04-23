@@ -43,6 +43,10 @@ test('A4：访客中途断开，上游流被取消，已输出的部分保留在
     ac.abort();
   }
   assert.match(got, /event: delta/);
+  const first = got.split('\n\n')[0];
+  assert.match(first, /^event: received\n/);
+  const receipt = JSON.parse(first.split('data: ')[1]);
+  assert.equal(receipt.sessionId, sessionId);
 
   assert.equal(await waitFor(() => mock.events.includes('client_closed'), 3000), true, '上游连接应被关闭');
   assert.equal(mock.events.includes('stream_done'), false, '上游不应把 30 段全部生成完');
@@ -60,4 +64,11 @@ test('A4：访客中途断开，上游流被取消，已输出的部分保留在
   assert.equal(user.content, '你们的报价是多少？');
   assert.match(assistant.content, /^片段0 片段1/);
   assert.equal(detail.data.session.workflow.ai.error, 'client disconnected');
+  const recovered = await server.request('GET', '/api/sessions/' + sessionId, undefined, {
+    'x-visitor-token': receipt.visitorToken,
+  });
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.data.messages[0].id, user.id);
+  assert.equal(recovered.data.messages[1].content, assistant.content);
+  assert.equal(recovered.data.session.workflow, undefined);
 });

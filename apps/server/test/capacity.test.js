@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { LIMITS } from '@assistflow/shared';
 import { newDb } from 'pg-mem';
 import { createStore } from '../dist/store/store.js';
 import { ChatService } from '../dist/chat/chat.service.js';
@@ -11,19 +12,14 @@ import { SessionTicketService } from '../dist/workflow/session-ticket.service.js
 
 const owner = { agent: { id: 'a', name: '甲', role: 'agent' } };
 const other = { agent: { id: 'b', name: '乙', role: 'agent' } };
+const admin = { agent: { id: 'manager', role: 'admin' } };
 const ticketInput = sessionId => ({ sessionId, message: '转人工', intent: 'human_handoff', reason: '跟进', inquiry: null });
 
 async function boot(store) {
   const snapshot = await store.loadAll();
-  const writes = [];
   const backend = {
     ...store, getPersisted: () => snapshot,
     loadSession: store.getSession, loadConversation: store.getConversation,
-    saveConversation(...args) {
-      const write = store.saveConversation(...args);
-      writes.push(write);
-      return write;
-    },
   };
   const sessions = new SessionsService(backend);
   const tickets = new TicketsService(backend);
@@ -33,8 +29,119 @@ async function boot(store) {
   const metrics = { buildMetrics: () => ({}) };
   const ticketApi = new TicketsController(tickets, workflow, metrics);
   const sessionApi = new SessionsController(sessions, workflow, metrics);
-  return { sessions, tickets, ticketApi, sessionApi, flush: () => Promise.all(writes) };
+  return { sessions, tickets, ticketApi, sessionApi, snapshot };
 }
+
+test('持久化超过 200 个会话和工单，重载后仍保留归属、队列摘要和原消息', async t => {
+  const store = createStore({ driver: 'sqlite', sqlitePath: ':memory:' });
+  t.after(() => store.close());
+  await store.init();
+  const live = await boot(store);
+  const count = Math.max(LIMITS.MAX_TICKETS, LIMITS.MAX_SESSIONS, LIMITS.MAX_CONVERSATIONS) + 3;
+  for (let n = 0; n < count; n++) {
+    const id = 's-' + n;
+    const ticket = live.tickets.create(ticketInput(id));
+    live.sessions.setSession({ ...live.sessions.createEmptySession(id), ticketId: ticket.id,
+      status: 'assigned', assignedAgentId: 'a', assignedAgentName: '甲' });
+    live.sessions.setConversation(id, [
+      { id: id + '-user', role: 'user', actor: 'customer', content: '原消息', attachments: [{ name: '截图.png' }] },
+      { id: id + '-notice', role: 'assistant', actor: 'system', content: '未读提示' },
+    ]);
+  }
+  const first = live.tickets.getLatestForSession('s-0');
+  assert.ok(first);
+  assert.equal(live.tickets.create(ticketInput('s-0')), first);
+  assert.equal(live.sessions.get('s-0').assignedAgentId, 'a');
+  assert.equal(live.ticketApi.listTickets(other).tickets.length, 0);
+  assert.equal(live.sessions.conversations.size, LIMITS.MAX_CONVERSATIONS);
+  const { sessions, tickets, ticketApi, sessionApi, snapshot } = await boot(store);
+  assert.equal(snapshot.conversations.length, LIMITS.MAX_CONVERSATIONS);
+  const id = sessions.list().find(s => !sessions.conversations.has(s.sessionId)).sessionId;
+  const ticket = tickets.getLatestForSession(id);
+  assert.equal(sessions.messageCount, count * 2);
+  const summary = sessions.getSessionsPayload(owner.agent).sessions.find(s => s.sessionId === id);
+  assert.equal(summary.lastMessageId, id + '-notice');
+  assert.equal(summary.lastMessageRole, 'user');
+  assert.equal(summary.messageCount, 2);
+  tickets.create(ticketInput('new'));
+  assert.equal(tickets.findById(first.id).sessionId, 's-0');
+  assert.equal(ticketApi.listTickets(owner).tickets.length, count);
+  assert.equal(ticketApi.listTickets(other).tickets.length, 0);
+  await assert.rejects(ticketApi.addNote(ticket.id, { text: '越权备注' }, other), { status: 403 });
+  await assert.rejects(ticketApi.updateTicket(ticket.id, { status: 'resolved' }, other), { status: 403 });
+  const reply = await sessionApi.postMessage(id, { content: '继续跟进' }, owner);
+  assert.equal(reply.messages[0].attachments[0].name, '截图.png');
+  assert.equal(ticket.status, 'processing');
+  assert.deepEqual((await store.getConversation(id)).map(m => m.content), ['原消息', '未读提示', '继续跟进']);
+  const closed = await sessionApi.resolveSession(id, { resolution: '已回复' }, owner);
+  assert.equal(closed.tickets[0].id, ticket.id);
+  assert.equal((await store.getTicket(ticket.id)).status, 'resolved');
+});
+
+test('源会话缺失的工单只对管理员开放，确实未认领的工单仍可跟进', async () => {
+  const { sessions, tickets, ticketApi } = await boot(createStore({ driver: 'memory' }));
+  sessions.setSession({ ...sessions.createEmptySession('old'), assignedAgentId: 'a' });
+  const lost = tickets.create(ticketInput('old'));
+  for (let i = 0; i < LIMITS.MAX_SESSIONS; i++) sessions.setSession(sessions.createEmptySession('s-' + i));
+  assert.equal(sessions.get('old'), undefined);
+  const open = tickets.create(ticketInput('s-0'));
+  assert.deepEqual(ticketApi.listTickets(other).tickets.map(t => t.id), [open.id]);
+  assert.equal(ticketApi.listTickets(admin).tickets.length, 2);
+  await assert.rejects(ticketApi.addNote(lost.id, { text: '备注' }, other), { status: 403 });
+  await assert.rejects(ticketApi.updateTicket(lost.id, { status: 'resolved' }, other), { status: 403 });
+  assert.equal((await ticketApi.addNote(open.id, { text: '接待' }, other)).ticket.notes.length, 1);
+});
+
+test('等待模型期间保留本轮消息，异常退出后恢复常规缓存上限', async () => {
+  const { sessions } = await boot(createStore({ driver: 'memory' }));
+  sessions.setConversation('busy', [{ id: 'start' }]);
+  await assert.rejects(sessions.withConversation('busy', async () => {
+    for (let i = 0; i <= LIMITS.MAX_CONVERSATIONS; i++) sessions.setConversation('s-' + i, []);
+    assert.equal(sessions.getMessages('busy')[0].id, 'start');
+    throw new Error('模型断流');
+  }), /模型断流/);
+  sessions.setConversation('next', []);
+  assert.equal(sessions.getMessages('busy').length, 0);
+  assert.equal(sessions.conversations.size, LIMITS.MAX_CONVERSATIONS);
+});
+
+test('PostgreSQL 启动分批读取时，连续多页不重不漏', async t => {
+  const { Pool } = newDb().adapters.createPg();
+  const pool = new Pool();
+  t.after(() => pool.end());
+  const store = createStore({ pool });
+  await store.init();
+  for (let i = 0; i < 43; i++) await store.saveConversation('s-' + i, [{ id: 'm-' + i, role: 'user' }]);
+  const { sessions } = await boot(store);
+  assert.equal(sessions.messageCount, 43);
+  for (let i = 0; i < 43; i++) assert.equal(sessions.getMessages('s-' + i)[0].id, 'm-' + i);
+});
+
+test('读回冷消息期间转交其他客服、读取失败或快照过旧，都不能覆盖历史', async t => {
+  const store = createStore({ driver: 'sqlite', sqlitePath: ':memory:' });
+  t.after(() => store.close());
+  await store.init();
+  const { sessions, tickets, ticketApi, sessionApi } = await boot(store);
+  const id = 'earlier';
+  const session = sessions.createEmptySession(id);
+  const ticket = tickets.create(ticketInput(id));
+  sessions.setSession(session);
+  sessions.setConversation(id, [{ id: 'initial', role: 'user', content: '保留这条消息' }]);
+  for (let n = 0; n < LIMITS.MAX_CONVERSATIONS; n++) sessions.setConversation('s-' + n, []);
+  const read = sessions.store.loadConversation;
+  sessions.store.loadConversation = async () => { throw new Error('模拟读库失败'); };
+  await assert.rejects(sessionApi.postMessage(id, { content: '跟进' }, other), { status: 503 });
+  sessions.store.loadConversation = async () => [{ id: 'stale' }];
+  await assert.rejects(sessionApi.postMessage(id, { content: '跟进' }, other), { status: 503 });
+  sessions.store.loadConversation = async key => {
+    sessions.setSession({ ...session, assignedAgentId: 'a', status: 'assigned' });
+    return read(key);
+  };
+  await assert.rejects(ticketApi.updateTicket(ticket.id, { status: 'resolved' }, other), { status: 403 });
+  await assert.rejects(sessionApi.postMessage(id, { content: '跟进' }, other), { status: 409 });
+  assert.equal(ticket.status, 'open');
+  assert.deepEqual((await store.getConversation(id)).map(m => m.id), ['initial']);
+});
 
 test('开始处理绑定客服，重启后仍有归属，旧版无主会话重回待接入', async t => {
   const store = createStore({ driver: 'sqlite', sqlitePath: ':memory:' });
@@ -75,10 +182,8 @@ for (const driver of ['sqlite', 'postgres']) {
     const live = await boot(store);
     await live.sessionApi.postMessage(id, { content: '接待' }, owner);
     assert.equal(live.sessions.getSessionPayload(id).messages.length, 80);
-    await live.flush();
     const next = await boot(store);
     await next.sessionApi.postMessage(id, { content: '跟进' }, owner);
-    await next.flush();
     const detail = await next.sessionApi.getSession(id, { sessionAccess: owner });
     assert.equal(detail.messages.length, 82);
     assert.deepEqual(detail.messages[0], first);

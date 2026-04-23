@@ -403,3 +403,91 @@ test('访客令牌失效后的单次自动续发保留原附件、幂等键和�
   assert.equal(h.rateChecks, 1);
   assert.ok(h.events.at(-1).url.includes('new-session-token'));
 });
+
+test('转人工的失败回执保留到访客关闭提示，正常同步不能清除', async (t) => {
+  const h = harness(t, { request: ({ path }) => path === '/api/chat/stream'
+    ? streamDone({ session: session('waiting_human', 2), messages: [], saveWarning: 'failed' })
+    : undefined });
+  await h.settle();
+  h.render({ input: '转人工' });
+  await h.value.send();
+  h.events.at(-1).emit({ session: session('assigned', 3), messages: [] });
+  h.render();
+  assert.equal(h.value.humanAssigned, true);
+  assert.equal(h.value.saveWarning, 'failed');
+  h.value.dismissWarning();
+  h.render();
+  assert.equal(h.value.saveWarning, null);
+});
+
+test('普通接口回退与确认卡都显示保存结果，失败优先于等待', async (t) => {
+  const h = harness(t, {
+    initial: { session: session(), messages: [cardMessage()] },
+    request: ({ path }) => {
+      if (path === '/api/chat/stream') return json({}, 404);
+      if (path === '/api/chat') return json({ messages: [cardMessage()], saveWarning: 'pending' });
+      if (path === '/api/chat/agent-action') return json({ action: card('done'), messages: [cardMessage('done')], saveWarning: 'failed' });
+    },
+  });
+  await h.settle();
+  h.render({ input: '转人工' });
+  await h.value.send();
+  h.render();
+  assert.equal(h.value.saveWarning, 'pending');
+  await h.value.decideAction('action-1', 'confirm');
+  h.render();
+  assert.equal(h.value.saveWarning, 'failed');
+});
+
+test('回退时令牌缺失不另建会话，保留待核对的文字与附件', async (t) => {
+  const h = harness(t, { request: ({ path }) => {
+    if (path === '/api/chat/stream') return json({}, 503);
+    if (path === '/api/chat') return json({ error: 'visitor_token_required' }, 403);
+  } });
+  await h.settle();
+  h.render({ input: '转人工', pending: [image('original')] });
+  await h.value.send();
+  await h.settle();
+  h.runTimers();
+  assert.equal(h.value.sessionId, 'v-aaaaaa');
+  assert.equal(h.value.messages.length, 1);
+  const message = h.value.messages[0];
+  assert.equal(message.status, 'unknown');
+  assert.equal(message.content, '转人工');
+  assert.deepEqual(message.retryAttachments, [image('original')]);
+  assert.equal(h.requests.filter(r => r.path.startsWith('/api/chat')).length, 2);
+});
+
+for (const recover of [true, false]) {
+  test('首次发送收到回执后断线，' + (recover ? '用原令牌找回消息' : '同步失败时保留待核对状态'), async (t) => {
+    let accepted;
+    const h = harness(t, { request: ({ path, payload }) => {
+      if (path === '/api/chat/stream') {
+        accepted = serverMessage('received-user', payload.message, { actor: 'customer', clientMessageId: payload.clientMessageId });
+        return new Response('event: received\ndata: ' + JSON.stringify({ sessionId: payload.sessionId, visitorToken: 'early' }) + '\n\n');
+      }
+      if (path.startsWith('/api/sessions/') && accepted) {
+        return recover ? json({ session: session('waiting_human', 2), messages: [accepted] }) : json({}, 503);
+      }
+    } });
+    await h.settle();
+    h.storage.removeItem('assistflow:vt:v-aaaaaa');
+    if (!recover) {
+      const save = h.storage.setItem;
+      h.storage.setItem = (key, value) => {
+        if (key.startsWith('assistflow:vt:')) throw new Error('quota exceeded');
+        save(key, value);
+      };
+    }
+    h.render({ input: '转人工' });
+    await h.value.send();
+    await h.settle();
+    h.runTimers();
+    assert.equal(h.requests.filter(r => r.path.startsWith('/api/chat')).length, 1);
+    assert.equal(h.requests.at(-1).headers['x-visitor-token'], 'early');
+    assert.ok(h.events.at(-1).url.includes('early'));
+    assert.equal(h.value.messages.length, 1);
+    assert.equal(h.value.messages[0].status, recover ? undefined : 'unknown');
+    if (recover) assert.equal(h.value.messages[0].id, accepted.id);
+  });
+}
