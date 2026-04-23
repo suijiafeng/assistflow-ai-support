@@ -22,7 +22,7 @@ else if (env === 'production') mode = 'prod';
 else if (env === 'development') mode = 'dev';
 else mode = 'prod'; // default: production
 
-const scriptName = { dev: 'start:dev', prod: 'start:prod', demo: 'start:demo' }[mode];
+const scriptName = { dev: 'start:dev', prod: 'build', demo: 'start:demo' }[mode];
 const nodeEnv = mode === 'dev' ? 'development' : 'production';
 
 // 解析 PORT，与 config.ts 的加载优先级保持一致：
@@ -57,8 +57,25 @@ if (mode === 'demo' && String(process.env.ALLOW_DEMO_CREDENTIALS ?? '').trim() =
   childEnv.ALLOW_DEMO_CREDENTIALS = 'true';
 }
 
+if (mode === 'demo' && !process.env.ALLOW_DEMO_BUSINESS_DATA?.trim()) {
+  childEnv.ALLOW_DEMO_BUSINESS_DATA = 'true';
+}
+if (mode === 'demo' && !process.env.DEMO_ENABLED?.trim()) {
+  childEnv.DEMO_ENABLED = 'true';
+}
+
 console.log(`[start] mode=${mode} -> npm run ${scriptName}`);
 if (childEnv.BACKEND_URL) console.log(`[start] proxy backend = ${childEnv.BACKEND_URL}`);
 
-const child = spawn('npm', ['run', scriptName], { stdio: 'inherit', env: childEnv });
-child.on('exit', (code) => process.exit(code ?? 0));
+// 后端初始口令不传给 Vite。显式设为空也可阻止 dotenv 在构建时从 .env 重新注入。
+const child = spawn('npm', ['run', scriptName], {
+  stdio: 'inherit',
+  env: { ...childEnv, ASSISTFLOW_INITIAL_ADMIN_PASSWORD: '' },
+});
+child.on('exit', code => {
+  if (code !== 0 || mode !== 'prod') process.exit(code ?? 1);
+  const server = spawn(process.execPath,
+    ['--experimental-sqlite', '--disable-warning=ExperimentalWarning', 'apps/server/dist/main.js'],
+    { stdio: 'inherit', env: childEnv });
+  server.on('exit', status => process.exit(status ?? 1));
+});

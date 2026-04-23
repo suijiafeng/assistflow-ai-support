@@ -32,3 +32,5 @@ apps/server/data/model-settings.json
 
 .claude/
 .env
+apps/server/data/agents.json.initializing
+apps/server/data/.seed.*

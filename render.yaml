@@ -20,7 +20,11 @@ services:
       # 或为服务挂一块 Render Disk 到 /data 并设 SQLITE_PATH=/data/assistflow.db（付费方案）。
       - key: DATABASE_URL
         sync: false
-      # 客服 JWT 签名密钥：由 Render 自动生成随机值（生产缺失会拒绝启动）
+      # 账号、FAQ 和模型配置仍存储在 /data/config，需持久卷跨部署保留。
+      # 客服 JWT 签名密钥由 Render 自动生成。
+      # 仅在原厂账号文件上初始化 9527。Free 的临时文件系统重建后会重新使用此值。
+      - key: ASSISTFLOW_INITIAL_ADMIN_PASSWORD
+        sync: false
       - key: AUTH_SECRET
         generateValue: true
       - key: NODE_ENV

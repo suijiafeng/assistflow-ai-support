@@ -35,7 +35,7 @@ ENV PORT=3001
 # 内置静态站点开关（运行时 -e 覆盖即可，无需重新构建镜像）：
 # demo=根路径演示站，widget=/widget 嵌入脚本，workstation=/workstation 客服工作台。
 # 只想对外暴露 API 时三个都设 false。
-ENV DEMO_ENABLED=true
+ENV DEMO_ENABLED=false
 ENV WIDGET_ENABLED=true
 ENV WORKSTATION_ENABLED=true
 
@@ -55,10 +55,11 @@ COPY --from=builder /app/apps/demo/dist ./apps/demo/dist
 
 EXPOSE 3001
 
-# SQLite 持久化：库文件写到独立可写卷 /data（与只读种子数据 apps/server/data 分开）。
-# 挂载该卷才能跨容器重建/重新部署保留数据；未配 DATABASE_URL 时默认走 SQLite。
+# 账号、FAQ 和模型配置也需要可写的持久化目录，即使会话使用 PostgreSQL。
+ENV DATA_DIR=/data/config
 ENV SQLITE_PATH=/data/assistflow.db
 RUN mkdir -p /data && chown -R node:node /data
+COPY scripts/init-data.sh /app/scripts/init-data.sh
 VOLUME ["/data"]
 
 # 仅用于本地/自托管 docker run；Render 走 render.yaml 的 healthCheckPath
@@ -67,5 +68,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 
 USER node
 
-# --experimental-sqlite 让内置 node:sqlite 生效（Node 22）；否则会降级为纯内存
+ENTRYPOINT ["sh", "/app/scripts/init-data.sh"]
 CMD ["node", "--experimental-sqlite", "--disable-warning=ExperimentalWarning", "apps/server/dist/main.js"]

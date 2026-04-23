@@ -10,3 +10,8 @@ npm-debug.log
 .gitignore
 Dockerfile
 screenshot
+apps/server/data/*.db*
+apps/server/data/.auth_secret
+apps/server/data/agents.json.initializing
+apps/server/data/.seed.*
+apps/server/data/model-settings.json

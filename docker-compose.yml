@@ -1,7 +1,5 @@
-# 自托管一体化编排：postgres + server + workstation + widget + demo 各自独立容器。
-# 对应 README「拆分部署」的做法，只是用 compose 在同一台机器上把它们跑起来，
-# 而不是分别推到不同的静态托管平台。生产仍建议按 README 把 workstation/widget/demo
-# 放到 CDN/静态托管，server 单独部署（可继续用这里的 postgres，也可换外部 Postgres）。
+# 默认启动数据库、API、工作台和挂件。演示站只在本机按需启动。
+# 在空测试库上运行 DEMO_ENABLED=true docker compose --profile demo up。
 #
 # 持久化默认用本地 postgres 服务；如需改回零配置 SQLite，设置 DB_DRIVER=sqlite
 # 并可以整体去掉 postgres 服务（DATABASE_URL 不再需要）。
@@ -29,6 +27,7 @@ services:
       - "3001:3001"
     environment:
       AUTH_SECRET: "${AUTH_SECRET:?请设置 AUTH_SECRET，例如 openssl rand -hex 32}"
+      ASSISTFLOW_INITIAL_ADMIN_PASSWORD: "${ASSISTFLOW_INITIAL_ADMIN_PASSWORD:-}"
       AI_ENABLED: ${AI_ENABLED:-false}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_BASE_URL: ${AI_BASE_URL:-}
@@ -38,6 +37,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-assistflow}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-assistflow}?sslmode=disable}
       # 拆分部署下 demo/widget/workstation 已由独立容器（:8080/:8082/:8081）提供，
       # server 内置的三个静态站点默认关闭，只保留 API；需要时在 compose 同级的本地 .env（不提交）里单独设回 true
+      INQUIRIES_FILE: ${INQUIRIES_FILE:-}
       DEMO_ENABLED: ${DEMO_ENABLED:-false}
       WIDGET_ENABLED: ${WIDGET_ENABLED:-false}
       WORKSTATION_ENABLED: ${WORKSTATION_ENABLED:-false}
@@ -73,6 +73,7 @@ services:
     restart: unless-stopped
 
   demo:
+    profiles: ["demo"]
     build:
       context: .
       dockerfile: apps/demo/Dockerfile
