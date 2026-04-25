@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
+import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, shortVisitorCode, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
 import { fmtTime, intentText, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
@@ -59,7 +59,10 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
   const section = SECTIONS.find((item) => item.key === focus)!;
   const visible = useMemo(() => {
     const query = keyword.trim().toLowerCase();
-    return groups[focus].filter((s) => !query || [s.displayName, visitorDisplayName(s.displayName), s.lastMessage, s.inquiryId || '', intentText(s.lastIntent)].some((value) => value.toLowerCase().includes(query)));
+    return groups[focus].filter((s) => !query || [
+      s.displayName, visitorDisplayName(s.displayName), s.visitor?.code || '', shortVisitorCode(s.visitor?.code || ''),
+      s.lastMessage || '', s.inquiryId || '', intentText(s.lastIntent),
+    ].some((value) => value.toLowerCase().includes(query)));
   }, [groups, focus, keyword]);
   const nextSession = keyword.trim() ? visible[0] : groups.reply[0] || groups.waiting[0];
   const shortcutIsReply = keyword.trim() ? focus === 'reply' : groups.reply.length > 0;

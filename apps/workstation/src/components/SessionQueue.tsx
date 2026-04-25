@@ -1,6 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary,
+  compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, shortVisitorCode, visitorDisplayName, type SessionSummary,
 } from '@assistflow/shared';
 import { fmtTime, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
@@ -149,6 +149,8 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       !kw ||
       s.displayName.toLowerCase().includes(kw) ||
       visitorDisplayName(s.displayName).toLowerCase().includes(kw) ||
+      (s.visitor?.code || '').toLowerCase().includes(kw) ||
+      shortVisitorCode(s.visitor?.code || '').toLowerCase().includes(kw) ||
       (s.lastMessage || '').toLowerCase().includes(kw) ||
       (s.inquiryId || '').toLowerCase().includes(kw);
     // 与接待总览一致：大厅紧急优先，其余按最近更新时间。

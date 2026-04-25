@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useLayoutEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { previewImage } from '@assistflow/shared';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
@@ -112,7 +112,26 @@ export default function MessageList({ messages, customerName, status = 'ready', 
   const [atBottom, setAtBottom] = useState(true);
   const [firstId, setFirstId] = useState<string>();
   const previousHeight = useRef<number | null>(null);
-  const today = new Date();
+  const [today, setToday] = useState(() => new Date());
+
+  useEffect(() => {
+    let timer: number;
+    const updateDay = () => {
+      const now = new Date();
+      setToday((current) => current.toDateString() === now.toDateString() ? current : now);
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(updateDay, midnight.getTime() - now.getTime());
+    };
+    updateDay();
+    window.addEventListener('focus', updateDay);
+    document.addEventListener('visibilitychange', updateDay);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', updateDay);
+      document.removeEventListener('visibilitychange', updateDay);
+    };
+  }, []);
   const pageSize = 80;
   const start = firstId ? Math.max(0, messages.findIndex(m => m.id === firstId)) : Math.max(0, messages.length - pageSize);
 
@@ -135,7 +154,7 @@ export default function MessageList({ messages, customerName, status = 'ready', 
       el.scrollTop += el.scrollHeight - previousHeight.current;
       previousHeight.current = null;
     } else if (atBottom) scrollToBottom();
-  }, [messages, atBottom, firstId, scrollToBottom]);
+  }, [messages, atBottom, firstId, scrollToBottom, today]);
 
   return (
     <div className="list-wrap">

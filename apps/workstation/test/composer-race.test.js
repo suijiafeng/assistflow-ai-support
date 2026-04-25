@@ -251,6 +251,20 @@ test('A 发送结束不能清掉 B 草稿、结束 B 的发送状态或注入 A 
   assert.equal(app.callbacks[0].session, 'B');
 });
 
+test('发送期间切走再返回，已发送文字不会留在输入框再次发出', async () => {
+  const app = createComposer();
+  app.changeText('已收到');
+  const sending = app.send();
+  app.switchTo('B'); app.changeText('已收到'); app.switchTo('A');
+  app.requests[0].resolve({ messages: [] });
+  await sending; app.flush();
+  assert.equal(app.text(), '');
+  await app.send();
+  assert.equal(app.requests.length, 1);
+  app.switchTo('B');
+  assert.equal(app.text(), '已收到');
+});
+
 test('A → B → A 后旧请求不能清掉重新编辑的 A 草稿', async () => {
   const app = createComposer();
   app.changeText('已提交的内容');

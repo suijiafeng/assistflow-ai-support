@@ -9,6 +9,13 @@ const memory = new Map<string, string>(); // sessionStorage 不可用（隐私�
 
 const keyOf = (agentId: string, sessionId: string) => `${PREFIX}${agentId}:${sessionId}`;
 
+const textListeners = new Set<() => void>();
+
+export function subscribeToDrafts(listener: () => void): () => void {
+  textListeners.add(listener);
+  return () => { textListeners.delete(listener); };
+}
+
 function storage(): Storage | null {
   try {
     return window.sessionStorage;
@@ -20,7 +27,7 @@ function storage(): Storage | null {
 export function loadDraft(agentId: string, sessionId: string): string {
   const key = keyOf(agentId, sessionId);
   try {
-    return storage()?.getItem(key) ?? memory.get(key) ?? '';
+    return memory.get(key) ?? storage()?.getItem(key) ?? '';
   } catch {
     return memory.get(key) ?? '';
   }
@@ -28,11 +35,12 @@ export function loadDraft(agentId: string, sessionId: string): string {
 
 export function saveDraft(agentId: string, sessionId: string, text: string): void {
   const key = keyOf(agentId, sessionId);
-  if (!text.trim()) {
+  if (!text) {
     clearDraft(agentId, sessionId);
     return;
   }
   memory.set(key, text);
+  textListeners.forEach((listener) => listener());
   try {
     storage()?.setItem(key, text);
   } catch {
@@ -46,6 +54,7 @@ export function clearDraft(agentId: string, sessionId: string): void {
   try {
     storage()?.removeItem(key);
   } catch {}
+  textListeners.forEach((listener) => listener());
 }
 
 interface AttachmentDraft {

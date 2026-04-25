@@ -226,6 +226,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
             <SessionDetail
               key={`${sessionId}:${session.status}:${session.assignedAgentId}`}
               session={session}
+              visibleMessageId={messages.at(-1)?.id ?? null}
               onClose={hideDetail}
               canResolve={canResolve && !closed && connection !== 'revoked'}
               docked={docked}

@@ -190,8 +190,9 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
               onClick={() => systemMenuOpen ? closeSystemMenu() : setSystemMenuOpen(true)}
             ><Icon name="menu" size={20} /></button>
           )}
-          <button className="brand" type="button" onClick={() => { setView('sessions'); setActiveId(null); }}>
-            AssistFlow 客服工作台
+          <button className={view === 'sessions' && activeId ? 'brand return-home' : 'brand'} type="button"
+            onClick={() => { setView('sessions'); setActiveId(null); }}>
+            {view === 'sessions' && activeId ? '返回接待总览' : 'AssistFlow 客服工作台'}
           </button>
         </div>
         <nav className="view-tabs" aria-label="功能页签">
@@ -200,7 +201,10 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
               key={v.key}
               aria-current={view === v.key}
               className={view === v.key ? 'active' : ''}
-              onClick={() => setView(v.key)}
+              onClick={() => {
+                if (view === 'sessions' && v.key === view) setActiveId(null);
+                setView(v.key);
+              }}
             >
               <Icon name={v.icon} size={14} />
               {v.label}

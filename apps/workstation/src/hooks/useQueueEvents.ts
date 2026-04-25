@@ -13,13 +13,19 @@ export function useQueueEvents() {
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
+    let issued = 0;
+    let applied = 0;
 
     const startPolling = () => {
-      if (pollTimer) return;
+      if (closed || pollTimer) return;
       const tick = async () => {
+        const sequence = ++issued;
         try {
           const data = await requestJson<{ sessions: SessionSummary[] }>('/api/sessions');
-          if (!closed) { setSessions(data.sessions || []); setReady(true); }
+          if (closed || sequence <= applied) return;
+          applied = sequence;
+          setSessions(data.sessions || []);
+          setReady(true);
         } catch {
           /* 保留上次数据 */
         }
@@ -28,6 +34,7 @@ export function useQueueEvents() {
       pollTimer = setInterval(tick, 2000);
     };
     const stopPolling = () => {
+      applied = issued; // 重连后丢弃所有仍在途的轮询结果。
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     };
 

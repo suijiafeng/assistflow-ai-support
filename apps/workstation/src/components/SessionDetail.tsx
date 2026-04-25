@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { isUrgentSession, visitorDisplayName, type SessionSummary, type Ticket } from '@assistflow/shared';
 import { ApiError, fmtTime, intentText, requestJson, saveNotice, type SaveReceipt } from '../api.js';
 import { showToast } from '../ui/feedback.js';
@@ -12,16 +12,23 @@ interface SessionDetailProps {
   session: SessionSummary;
   onClose: () => void;
   canResolve: boolean;
+  visibleMessageId: string | null;
   /** 宽屏常驻在聊天区右侧（无遮罩、无底部弹出动画） */
   docked?: boolean;
 }
 
-export default function SessionDetail({ session, onClose, canResolve, docked = false }: SessionDetailProps) {
+export default function SessionDetail({ session, onClose, canResolve, visibleMessageId, docked = false }: SessionDetailProps) {
   const [confirming, setConfirming] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [failure, setFailure] = useState('');
   const wf = session.workflow;
   const ticket: Ticket | null = wf?.ticket || null;
+
+  // 队列和对话分别推送，任意一侧先收到新消息都应撤销上一次确认。
+  useEffect(() => {
+    setConfirming(false);
+    setFailure('');
+  }, [session.lastMessageId, session.messageCount, visibleMessageId]);
 
   const resolve = async () => {
     if (!confirming || resolving || session.status === 'closed' || !canResolve) return;
@@ -31,13 +38,18 @@ export default function SessionDetail({ session, onClose, canResolve, docked = f
       const result = await requestJson<SaveReceipt>(`/api/sessions/${encodeURIComponent(session.sessionId)}/resolve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resolution: '客服标记解决' }),
+        body: JSON.stringify({ resolution: '客服标记解决', expectedLastMessageId: visibleMessageId }),
       });
       setConfirming(false);
       const warning = saveNotice(result);
       if (warning) showToast(warning, 'warning', 8000);
       else showToast(`${visitorDisplayName(session.displayName)} 的会话已解决`, 'success');
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setConfirming(false);
+        showToast('会话有新消息，请查看后重新确认', 'warning');
+        return;
+      }
       setFailure(error instanceof ApiError && error.status === 403
         ? '会话归属已变更，请刷新会话列表'
         : '未确认结案结果，请先刷新会话列表核对');

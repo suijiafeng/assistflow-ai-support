@@ -6,7 +6,7 @@ import {
 } from '../api.js';
 import { showToast } from '../ui/feedback.js';
 import {
-  clearDraft, getAttachmentDraft, loadDraft, saveDraft, subscribeToAttachmentDrafts, updateAttachmentDraft,
+  clearDraft, getAttachmentDraft, loadDraft, saveDraft, subscribeToDrafts, subscribeToAttachmentDrafts, updateAttachmentDraft,
 } from '../ui/drafts.js';
 import Icon from '../ui/Icon.js';
 import EmojiPicker from './EmojiPicker.js';
@@ -80,7 +80,10 @@ interface ComposerProps {
 }
 
 export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly }: ComposerProps) {
-  const [reply, setReply] = useState('');
+  const reply = useSyncExternalStore(subscribeToDrafts, () => sessionId ? loadDraft(agent.id, sessionId) : '');
+  const setReply = useCallback((value: string | ((text: string) => string)) => {
+    if (sessionId) saveDraft(agent.id, sessionId, typeof value === 'string' ? value : value(loadDraft(agent.id, sessionId)));
+  }, [agent.id, sessionId]);
   const [reads, setReads] = useState(0);
   const getAttachments = useCallback(() => getAttachmentDraft(agent.id, sessionId), [agent.id, sessionId]);
   const { attachments: pending, sending: loading } = useSyncExternalStore(subscribeToAttachmentDrafts, getAttachments);
@@ -105,12 +108,8 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
     return () => document.removeEventListener('mousedown', onDown);
   }, [showEmoji, showCanned]);
 
-  // 切换时首帧还带着上一位访客的文字，跳过这次保存。
-  const skipSave = useRef(false);
   useLayoutEffect(() => {
     const currentGeneration = ++generation.current;
-    skipSave.current = true;
-    setReply(sessionId ? loadDraft(agent.id, sessionId) : '');
     setReads(0);
     setShowEmoji(false);
     setShowCanned(false);
@@ -122,14 +121,6 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
       cancelAnimationFrame(frame);
     };
   }, [sessionId, agent.id]);
-
-  useEffect(() => {
-    if (skipSave.current) {
-      skipSave.current = false;
-      return;
-    }
-    if (sessionId) saveDraft(agent.id, sessionId, reply);
-  }, [reply, sessionId, agent.id]);
 
   const addFiles = useCallback(async (files: Iterable<File>) => {
     const currentGeneration = generation.current;
@@ -190,7 +181,7 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
     setReply((r) => r + emoji);
     setShowEmoji(false);
     requestAnimationFrame(() => replyInput.current?.focus());
-  }, []);
+  }, [setReply]);
 
   const send = useCallback(async () => {
     if (!sessionId || readOnly || reads > 0) return;
@@ -219,7 +210,6 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
         showToast(`回复已发送，${reason}。请勿重发，请联系管理员核对`, 'warning', 8000);
       }
       onSent?.(normalizeMessages(data.messages));
-      setReply((current) => current === sentDraft ? '' : current);
       setShowEmoji(false);
     } catch (err) {
       if (generation.current !== currentGeneration) return;
@@ -243,7 +233,7 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
     setReply((r) => (r ? `${r}${r.endsWith('\n') ? '' : '\n'}${text}` : text));
     setShowCanned(false);
     requestAnimationFrame(() => replyInput.current?.focus());
-  }, []);
+  }, [setReply]);
 
   const onKeyDown = useCallback((e: React.KeyboardEvent) => {
     if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
