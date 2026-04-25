@@ -248,7 +248,7 @@ export class SessionsController {
       assignedAgentName: session.assignedAgentName || agent.name,
       // 接管计时起点：首次接管时写入，后续客服回复以消息时间为准（见 humanIdleMs）
       assignedAt: session.assignedAt || new Date().toISOString(),
-      lastMessage: content,
+      lastMessage: content || (attachments.length > 1 ? `[图片×${attachments.length}]` : '[图片]'),
       ticketId: linkedTicket?.id || session.ticketId,
       workflow: session.workflow
         ? {

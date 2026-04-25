@@ -241,7 +241,7 @@ export class ChatService {
       };
       this.sessions.setConversation(sessionId, nextHistory, receipt);
       onReceived?.();
-      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, forceStatus: 'assigned', tenantKey }, receipt);
+      this.sessions.upsertSession({ sessionId, message, attachmentCount: attachments.length, workflow, profile, visitor, forceStatus: 'assigned', tenantKey }, receipt);
       this.sessionTicket.notify(sessionId);
       return {
         sessionId,
@@ -278,7 +278,7 @@ export class ChatService {
       );
       this.sessions.setConversation(sessionId, nextHistory, receipt);
       onReceived?.();
-      this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey }, receipt);
+      this.sessions.upsertSession({ sessionId, message, attachmentCount: attachments.length, workflow, profile, visitor, tenantKey }, receipt);
       this.sessionTicket.notify(sessionId);
       return {
         sessionId,
@@ -331,7 +331,7 @@ export class ChatService {
           sources: [],
         };
         this.sessions.upsertSession({
-          sessionId, message, workflow, profile, visitor, tenantKey,
+          sessionId, message, attachmentCount: attachments.length, workflow, profile, visitor, tenantKey,
           ...(agentTurn.handoff ? { forceStatus: 'waiting_human' as const } : {}),
         }, receipt);
         this.sessionTicket.notify(sessionId);
@@ -357,7 +357,7 @@ export class ChatService {
 
     // AI 回复前先推一次：让工作台立即看到新会话/最新消息，不必等 AI 全部生成完
     this.sessions.upsertSession({
-      sessionId, message, profile, visitor, tenantKey,
+      sessionId, message, attachmentCount: attachments.length, profile, visitor, tenantKey,
       workflow: {
         ai: { provider: conn.provider, model: conn.model, used: false, fallback: false, error: null },
         intent, sentiment, needHuman: handoff.needHuman, reason: handoff.reason, inquiry, ticket, sources: [],
@@ -390,7 +390,7 @@ export class ChatService {
         score: Number(faq.score.toFixed(2)),
       })),
     };
-    this.sessions.upsertSession({ sessionId, message, workflow, profile, visitor, tenantKey }, receipt);
+    this.sessions.upsertSession({ sessionId, message, attachmentCount: attachments.length, workflow, profile, visitor, tenantKey }, receipt);
     this.sessionTicket.notify(sessionId);
     return {
       sessionId,

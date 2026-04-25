@@ -247,13 +247,15 @@ export class SessionsService implements OnModuleInit {
   upsertSession(params: {
     sessionId: string;
     message: string;
+    attachmentCount?: number;
     workflow: Workflow;
     profile?: Profile | null;
     visitor?: VisitorInfo | null;
     forceStatus?: Session['status'];
     tenantKey?: string | null;
   }, receipt?: WriteReceipt): Session {
-    const { sessionId, message, workflow, profile, visitor, forceStatus, tenantKey } = params;
+    const { sessionId, message, attachmentCount = 0, workflow, profile, visitor, forceStatus, tenantKey } = params;
+    const lastMessage = message || (attachmentCount > 1 ? `[图片×${attachmentCount}]` : attachmentCount === 1 ? '[图片]' : '');
     const now = new Date().toISOString();
     const current = this.sessions.get(sessionId);
     const nextProfile = profile || current?.profile || null;
@@ -282,7 +284,7 @@ export class SessionsService implements OnModuleInit {
       visitor: nextVisitor,
       status,
       priority,
-      lastMessage: message,
+      lastMessage,
       lastIntent: workflow.intent,
       sentiment: workflow.sentiment,
       needHuman: workflow.needHuman,
