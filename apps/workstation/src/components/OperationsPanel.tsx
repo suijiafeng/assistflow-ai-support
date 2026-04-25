@@ -14,7 +14,7 @@ interface OperationsPanelProps {
 export default function OperationsPanel({ agent, sessions, onOpenSession }: OperationsPanelProps) {
   return (
     <main className="panel-page">
-      <MetricsPanel />
+      <MetricsPanel sessions={sessions} onOpenSession={onOpenSession} />
       <TicketsPanel agent={agent} sessions={sessions} onOpenSession={onOpenSession} />
     </main>
   );

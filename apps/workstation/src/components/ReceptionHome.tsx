@@ -1,13 +1,14 @@
 import React, { useMemo, useRef } from 'react';
-import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, shortVisitorCode, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
+import { compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary } from '@assistflow/shared';
 import { fmtTime, intentText, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
 import { visitorAvatar } from '../ui/visitorAvatar.js';
+import { collectSessionTagCounts, matchesSessionFilter } from '../ui/sessionTags.js';
 import './ReceptionHome.css';
 
 type Focus = 'waiting' | 'reply' | 'active' | 'bot';
-export interface ReceptionView { focus: Focus; keyword: string }
+export interface ReceptionView { focus: Focus; keyword: string; tag?: string }
 
 const SECTIONS: Array<{ key: Focus; label: string; title: string; empty: string }> = [
   { key: 'waiting', label: '待接待', title: '接待队列', empty: '暂无等待接待的访客' },
@@ -39,9 +40,14 @@ interface ReceptionHomeProps {
 }
 
 export default function ReceptionHome({ sessions, agent, ready, connected, onSelect, view, onViewChange }: ReceptionHomeProps) {
-  const { focus, keyword } = view;
+  const { focus, keyword, tag = '' } = view;
   const searchInput = useRef<HTMLInputElement>(null);
   const setKeyword = (keyword: string) => onViewChange({ ...view, keyword });
+  const setTag = (nextTag: string) => onViewChange({ ...view, tag: nextTag });
+  const clearFilters = () => {
+    onViewChange({ ...view, keyword: '', tag: '' });
+    searchInput.current?.focus();
+  };
   const clearSearch = () => {
     setKeyword('');
     searchInput.current?.focus();
@@ -57,15 +63,14 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
     };
   }, [sessions, agent.id]);
   const section = SECTIONS.find((item) => item.key === focus)!;
-  const visible = useMemo(() => {
-    const query = keyword.trim().toLowerCase();
-    return groups[focus].filter((s) => !query || [
-      s.displayName, visitorDisplayName(s.displayName), s.visitor?.code || '', shortVisitorCode(s.visitor?.code || ''),
-      s.lastMessage || '', s.inquiryId || '', intentText(s.lastIntent),
-    ].some((value) => value.toLowerCase().includes(query)));
-  }, [groups, focus, keyword]);
-  const nextSession = keyword.trim() ? visible[0] : groups.reply[0] || groups.waiting[0];
-  const shortcutIsReply = keyword.trim() ? focus === 'reply' : groups.reply.length > 0;
+  const focusTags = useMemo(() => collectSessionTagCounts(groups[focus]), [groups, focus]);
+  const filtering = Boolean(keyword.trim() || tag);
+  const visible = useMemo(
+    () => groups[focus].filter((s) => matchesSessionFilter(s, { keyword, tag, extraText: intentText(s.lastIntent) })),
+    [groups, focus, keyword, tag],
+  );
+  const nextSession = filtering ? visible[0] : groups.reply[0] || groups.waiting[0];
+  const shortcutIsReply = filtering ? focus === 'reply' : groups.reply.length > 0;
   const urgentCount = focus === 'waiting' ? visible.filter(isUrgentSession).length : 0;
 
   return (
@@ -82,7 +87,7 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
 
       <div className="reception-stats" aria-label="按接待状态筛选">
         {SECTIONS.map((item) => (
-          <button key={item.key} type="button" className={`reception-stat${focus === item.key ? ' selected' : ''}`} aria-pressed={focus === item.key} onClick={() => onViewChange({ focus: item.key, keyword: '' })}>
+          <button key={item.key} type="button" className={`reception-stat${focus === item.key ? ' selected' : ''}`} aria-pressed={focus === item.key} onClick={() => onViewChange({ focus: item.key, keyword: '', tag: '' })}>
             <span className="reception-stat-label">{item.label}</span>
             <span className="reception-stat-number">{ready ? groups[item.key].length : '—'}<small>位</small></span>
           </button>
@@ -99,19 +104,55 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
           </h2>
           <div className="reception-search">
             <Icon name="search" size={16} />
-            <input ref={searchInput} aria-label="搜索总览中的访客或消息" placeholder="搜索访客、消息或咨询内容" value={keyword}
+            <input ref={searchInput} aria-label="搜索总览中的访客、消息或标签" placeholder="搜索访客、消息、咨询内容或标签" value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing) return;
                 if (event.key === 'Escape' && keyword) clearSearch();
-                if (event.key === 'Enter' && ready && keyword.trim() && visible.length === 1) onSelect(visible[0].sessionId);
+                if (event.key === 'Enter' && ready && filtering && visible.length === 1) onSelect(visible[0].sessionId);
               }} />
             {keyword && <button type="button" aria-label="清除总览搜索" onClick={clearSearch}><Icon name="x" size={15} /></button>}
           </div>
         </div>
 
+        {(focusTags.length > 0 || tag) && (
+          <div className="reception-tags-bar" role="group" aria-label="按会话标签筛选">
+            <button type="button" className={`reception-tag-chip${tag === '' ? ' active' : ''}`} aria-pressed={tag === ''} onClick={() => setTag('')}>全部标签</button>
+            {focusTags.map((item) => {
+              const active = tag.toLowerCase() === item.label.toLowerCase();
+              return (
+                <button key={item.label} type="button" className={`reception-tag-chip${active ? ' active' : ''}`} aria-pressed={active} onClick={() => setTag(active ? '' : item.label)}>
+                  <span>{item.label}</span>
+                  <small>{item.count}</small>
+                </button>
+              );
+            })}
+            {tag && !focusTags.some((item) => item.label.toLowerCase() === tag.toLowerCase()) && (
+              <button type="button" className="reception-tag-chip active" aria-pressed="true" onClick={() => setTag('')}>
+                <span>{tag}</span>
+                <Icon name="x" size={12} />
+              </button>
+            )}
+          </div>
+        )}
+
         {!ready ? (
-          <div className="reception-loading" role="status">正在同步会话…</div>
+          <div className="reception-skel-list" role="status" aria-label="正在同步会话" aria-busy="true">
+            {Array.from({ length: 3 }, (_, i) => (
+              <div key={i} className="reception-skel-row">
+                <div className="reception-person">
+                  <span className="skel reception-skel-avatar" />
+                  <div className="reception-skel-meta">
+                    <span className="skel skel-line" style={{ width: 88 }} />
+                    <span className="skel skel-line" style={{ width: 120, height: 11 }} />
+                  </div>
+                </div>
+                <span className="skel skel-line" style={{ width: '68%' }} />
+                <span className="skel skel-line" style={{ width: 44 }} />
+                <span className="skel skel-line" style={{ width: 56 }} />
+              </div>
+            ))}
+          </div>
         ) : visible.length ? (
           <div className="reception-table-wrap">
             <table className="reception-table">
@@ -119,8 +160,9 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
               <tbody>{visible.map((session) => {
                 const name = visitorDisplayName(session.displayName);
                 const urgent = isUrgentSession(session);
+                const tags = session.tags || [];
                 return <tr key={session.sessionId}>
-                  <td><div className="reception-person"><span className="reception-avatar" aria-hidden="true">{visitorAvatar(name)}</span><div><strong>{name}</strong><span>{intentText(session.lastIntent)}</span></div></div></td>
+                  <td><div className="reception-person"><span className="reception-avatar" aria-hidden="true">{visitorAvatar(name)}</span><div><strong>{name}</strong><span className="reception-sub-line"><span>{intentText(session.lastIntent)}</span>{tags.slice(0, 2).map((t) => <em key={t} className="reception-tag">{t}</em>)}{tags.length > 2 && <em className="reception-tag">+{tags.length - 2}</em>}</span></div></div></td>
                   <td><div className="reception-message">{urgent && <span className="reception-urgent">紧急</span>}<span>{preview(session.lastMessage) || '暂无消息'}</span></div></td>
                   <td className="reception-updated"><time dateTime={session.updatedAt}>{lastUpdated(session.updatedAt)}</time></td>
                   <td className="reception-open-cell"><button type="button" className="reception-open" aria-label={focus === 'reply' ? `去回复 ${name}` : `查看会话 ${name}`} onClick={() => onSelect(session.sessionId)}>
@@ -131,11 +173,11 @@ export default function ReceptionHome({ sessions, agent, ready, connected, onSel
             </table>
           </div>
         ) : (
-          <EmptyState compact icon={keyword.trim() ? 'search' : 'chat'} title={keyword.trim() ? '没有匹配的会话' : section.empty}
-            action={keyword.trim() ? { label: '清除搜索', onClick: clearSearch } : undefined} />
+          <EmptyState compact icon={filtering ? 'search' : 'chat'} title={filtering ? '没有匹配的会话' : section.empty}
+            action={filtering ? { label: '清除筛选', onClick: clearFilters } : undefined} />
         )}
         {ready && visible.length > 0 && <footer className="reception-list-foot">
-          <span>{keyword.trim() ? `匹配 ${visible.length} 位，共 ${groups[focus].length} 位` : ''}</span>
+          <span>{filtering ? `匹配 ${visible.length} 位，共 ${groups[focus].length} 位` : ''}</span>
           <span>{focus === 'waiting' ? '紧急优先，最近更新的排在前面' : '按最近更新时间排序'}</span>
         </footer>}
       </section>

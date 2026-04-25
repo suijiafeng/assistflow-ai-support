@@ -179,7 +179,10 @@ export default function MessageList({ messages, customerName, status = 'ready', 
         )}
       </div>
       {!atBottom && (
-        <button className="to-bottom" onClick={() => { setAtBottom(true); scrollToBottom(); }}>回到最新消息 ↓</button>
+        <button type="button" className="to-bottom" onClick={() => { setAtBottom(true); scrollToBottom(); }}>
+          <span>回到最新消息</span>
+          <Icon name="chevron-down" size={14} />
+        </button>
       )}
     </div>
   );

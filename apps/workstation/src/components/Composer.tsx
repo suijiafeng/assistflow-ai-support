@@ -261,7 +261,7 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
         <div className="previews">
           {pending.map((p, i) => (
             <div key={p.id || i} className="thumb">
-              <img src={p.dataUrl} alt={p.name || '待发送图片'} />
+              <img src={p.dataUrl} alt={p.name || '待发送图片'} width={52} height={52} />
               <button onClick={() => removePending(p)} aria-label="移除图片">×</button>
             </div>
           ))}

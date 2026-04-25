@@ -244,7 +244,7 @@ export default function TenantsPanel() {
                         onClick={() => copyKey(t.key)}
                       >
                         {maskKey(t.key)}
-                        <span className="key-copy" aria-hidden="true">⧉</span>
+                        <Icon name="copy" size={14} className="key-copy" />
                       </button>
                     </td>
                     <td className="ops">

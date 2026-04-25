@@ -216,7 +216,6 @@ export default function ModelsPanel() {
       {active && (
         <section className="panel-block" aria-label="当前默认模型">
           <div className="active-model-bar">
-            <span className="active-dot" />
             <span>当前默认：<strong>{active.name}</strong></span>
             <code className="mono">{active.model}</code>
             <span className="muted">· {active.providerLabel}</span>

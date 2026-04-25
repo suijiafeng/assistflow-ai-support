@@ -1,9 +1,8 @@
 import React, { memo, useState } from 'react';
 
-const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
+const CATEGORIES: Array<{ label: string; emojis: string[] }> = [
   {
     label: '表情',
-    icon: '😀',
     emojis: [
       '😀','😃','😄','😁','😆','😅','🤣','😂','🙂','😉',
       '😊','😇','🥰','😍','🤩','😘','😋','😛','😜','🤪',
@@ -14,7 +13,6 @@ const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
   },
   {
     label: '手势',
-    icon: '👍',
     emojis: [
       '👍','👎','👌','✌️','🤞','🤟','🤘','🤙','👈','👉',
       '👆','👇','☝️','👋','🤚','🖐️','✋','🖖','🤜','🤛',
@@ -23,7 +21,6 @@ const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
   },
   {
     label: '爱心',
-    icon: '❤️',
     emojis: [
       '❤️','🧡','💛','💚','💙','💜','🖤','🤍','🤎','💔',
       '❣️','💕','💞','💓','💗','💖','💘','💝','💟','❤️‍🔥',
@@ -32,7 +29,6 @@ const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
   },
   {
     label: '自然',
-    icon: '🌟',
     emojis: [
       '🌟','✨','🔥','💫','🌈','🌊','🌺','🌸','🌼','🌻',
       '🍀','🌿','🍁','🌙','⭐','🌞','⛅','🌤️','🌧️','⚡',
@@ -41,7 +37,6 @@ const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
   },
   {
     label: '食物',
-    icon: '🎉',
     emojis: [
       '🎉','🎊','🎈','🎁','🎂','🥳','🏆','🥇','🎯','🎮',
       '🎸','🎵','🎶','🎤','🎬','🎨','🎭','🚀','💡','🔑',
@@ -50,7 +45,6 @@ const CATEGORIES: Array<{ label: string; icon: string; emojis: string[] }> = [
   },
   {
     label: '符号',
-    icon: '✅',
     emojis: [
       '✅','❌','⭕','❓','❗','💯','🔴','🟠','🟡','🟢',
       '🔵','🟣','⚪','⚫','🔶','🔷','🔸','🔹','▶️','⏸️',
@@ -68,10 +62,13 @@ const EmojiPicker = memo(function EmojiPicker({ onSelect }: EmojiPickerProps) {
 
   return (
     <div className="ep">
-      <div className="ep-tabs">
+      <div className="ep-tabs" role="tablist" aria-label="表情分类">
         {CATEGORIES.map((c, i) => (
           <button
-            key={i}
+            key={c.label}
+            type="button"
+            role="tab"
+            aria-selected={cat === i}
             className={`ep-tab${cat === i ? ' active' : ''}`}
             onClick={() => setCat(i)}
           >
@@ -81,7 +78,7 @@ const EmojiPicker = memo(function EmojiPicker({ onSelect }: EmojiPickerProps) {
       </div>
       <div className="ep-grid">
         {CATEGORIES[cat].emojis.map((e) => (
-          <button key={e} className="ep-btn" onClick={() => onSelect(e)}>
+          <button key={e} type="button" className="ep-btn" onClick={() => onSelect(e)}>
             {e}
           </button>
         ))}

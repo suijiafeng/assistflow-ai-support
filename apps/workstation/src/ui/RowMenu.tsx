@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Icon from './Icon.js';
 
 export interface RowMenuItem {
   label: string;
@@ -92,10 +93,11 @@ export default function RowMenu({ items, label = '更多操作' }: { items: RowM
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
+        title="更多操作"
         onClick={() => { focusIndex.current = 0; setOpen((v) => !v); }}
         onKeyDown={onBtnKey}
       >
-        更多<span className="row-menu-caret" aria-hidden="true">▾</span>
+        <Icon name="more-horizontal" size={16} />
       </button>
       {open && pos && createPortal(
         <div

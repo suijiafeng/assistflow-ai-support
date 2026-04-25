@@ -1,29 +1,30 @@
-import { useEffect, useState } from 'react';
-import type { SessionSummary } from '@assistflow/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Session, SessionSummary } from '@assistflow/shared';
 import { SSE_BASE, fetchSseTicket, requestAuthRecheck, requestJson } from '../api.js';
+import { mergePatchedSession } from '../ui/sessionTags.js';
 
 // 会话队列实时订阅：优先 SSE（用 60s 短票据鉴权），断线/票据过期时降级轮询并自动重连。
 export function useQueueEvents() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [connected, setConnected] = useState(false);
   const [ready, setReady] = useState(false);
+  const issuedRef = useRef(0);
+  const appliedRef = useRef(0);
 
   useEffect(() => {
     let es: EventSource | null = null;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let closed = false;
-    let issued = 0;
-    let applied = 0;
 
     const startPolling = () => {
       if (closed || pollTimer) return;
       const tick = async () => {
-        const sequence = ++issued;
+        const sequence = ++issuedRef.current;
         try {
           const data = await requestJson<{ sessions: SessionSummary[] }>('/api/sessions');
-          if (closed || sequence <= applied) return;
-          applied = sequence;
+          if (closed || sequence <= appliedRef.current) return;
+          appliedRef.current = sequence;
           setSessions(data.sessions || []);
           setReady(true);
         } catch {
@@ -34,7 +35,7 @@ export function useQueueEvents() {
       pollTimer = setInterval(tick, 2000);
     };
     const stopPolling = () => {
-      applied = issued; // 重连后丢弃所有仍在途的轮询结果。
+      appliedRef.current = issuedRef.current; // 重连后丢弃所有仍在途的轮询结果。
       if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     };
 
@@ -90,5 +91,11 @@ export function useQueueEvents() {
     };
   }, []);
 
-  return { sessions, connected, ready };
+  const patchSession = useCallback((updated: Session) => {
+    // 作废已在途的旧轮询快照，避免慢轮询回包冲掉刚写入的标签/备注。
+    appliedRef.current = issuedRef.current;
+    setSessions((prev) => mergePatchedSession(prev, updated));
+  }, []);
+
+  return { sessions, connected, ready, patchSession };
 }

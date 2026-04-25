@@ -66,7 +66,7 @@ export default function AgentMenu({ agent, sessions, connected, onLogout, varian
           <span className="agent-status-info">
             <span className="agent-status-line">
               <b>{agent.name}</b>
-              <span className={`online${connected ? '' : ' off'}`}><i aria-hidden="true" />{connected ? '在线' : '离线'}</span>
+              <span className={`online${connected ? '' : ' off'}`}>{connected ? '在线' : '离线'}</span>
             </span>
           </span>
           <Icon name="chevron-down" size={14} style={{ transition: 'transform .2s', transform: open ? 'none' : 'rotate(180deg)' }} />
@@ -107,7 +107,6 @@ export default function AgentMenu({ agent, sessions, connected, onLogout, varian
                   className={`online${connected ? '' : ' off'}`}
                   title={connected ? '实时推送已连接' : '实时通道断开，已降级为轮询（2s）'}
                 >
-                  <i aria-hidden="true" />
                   {connected ? '在线' : '离线'}
                 </span>
               </span>

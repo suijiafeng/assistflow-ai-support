@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useHistoryBack } from '../hooks/useHistoryBack.js';
-import { visitorDisplayName, type SessionSummary } from '@assistflow/shared';
+import { visitorDisplayName, type Session, type SessionSummary } from '@assistflow/shared';
 import MessageList from './MessageList.js';
 import Composer from './Composer.js';
 import SessionDetail from './SessionDetail.js';
@@ -79,6 +79,7 @@ interface ChatPanelProps {
   /** 刚才还在看、现在被其他客服接走的会话（列表里已经没有了） */
   lostSession?: SessionSummary | null;
   onDismissLost?: () => void;
+  onSessionPatched?: (session: Session) => void;
   agent: AgentIdentity;
 }
 
@@ -119,7 +120,7 @@ function LostSessionNotice({ session, agent, onDismiss }: { session: SessionSumm
   );
 }
 
-export default function ChatPanel({ session, lostSession, onDismissLost, agent }: ChatPanelProps) {
+export default function ChatPanel({ session, lostSession, onDismissLost, onSessionPatched, agent }: ChatPanelProps) {
   const sessionId = session?.sessionId || null;
   const { messages, applyServer, status, connection, reload } = useSessionMessages(sessionId);
   const docked = useMediaQuery(DOCK_QUERY);
@@ -157,7 +158,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           title="还没有选中会话"
           hint={<>
             <span className="empty-hint-desktop">从左侧选择一个会话开始接待</span>
-            <span className="empty-hint-mobile">点击左上角 ≡ 选择待接访客</span>
+            <span className="empty-hint-mobile">点击左上角菜单选择待接访客</span>
           </>}
         />
       </main>
@@ -224,11 +225,14 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
           <>
             {detailOverlay && <div className="detail-overlay" aria-hidden="true" onClick={closeDetail} />}
             <SessionDetail
-              key={`${sessionId}:${session.status}:${session.assignedAgentId}`}
+              key={sessionId}
               session={session}
+              agent={agent}
+              readOnly={connection === 'revoked'}
               visibleMessageId={messages.at(-1)?.id ?? null}
               onClose={hideDetail}
               onReload={reload}
+              onSessionPatched={onSessionPatched}
               canResolve={canResolve && !closed && status === 'ready' && connection !== 'revoked'}
               docked={docked}
             />

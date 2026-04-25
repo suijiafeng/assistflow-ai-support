@@ -1,10 +1,11 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, shortVisitorCode, visitorDisplayName, type SessionSummary,
+  compareRecentSessions, compareWaitingSessions, isAwaitingHuman, isUrgentSession, visitorDisplayName, type SessionSummary,
 } from '@assistflow/shared';
 import { fmtTime, type AgentIdentity } from '../api.js';
 import Icon from '../ui/Icon.js';
 import { advanceSeenMessages, hasUnreadMessages, type SeenMessages } from '../ui/sessionReadState.js';
+import { collectSessionTagCounts, matchesSessionFilter } from '../ui/sessionTags.js';
 
 // 列表时间：当天显示 HH:MM，非当天显示 M/D
 function fmtListTime(iso?: string): string {
@@ -68,6 +69,8 @@ const SessionItem = memo(function SessionItem({ s, active, unread, inHall = fals
   const urgent = !done && isUrgentSession(s);
   const negative = !done && s.sentiment === 'negative';
   const name = visitorDisplayName(s.displayName);
+  const tags = s.tags || [];
+  const csatScore = s.csat?.score ?? null;
 
   return (
     <div role="listitem" className="sess-item">
@@ -83,6 +86,12 @@ const SessionItem = memo(function SessionItem({ s, active, unread, inHall = fals
             {waiting && !inHall && <span className="human-tag">待人工</span>}
             {urgent && <span className="prio-tag" title="访客明确催促，或跟进事项被标为急">紧急</span>}
             {negative && <span className="mood-tag" title="访客情绪需关注" aria-label="访客情绪需关注"><Icon name="alert-triangle" size={12} /></span>}
+            {done && csatScore !== null && (
+              <span className={`sess-csat${csatScore <= 3 ? ' low' : ''}`} title={`满意度 ${csatScore} 星`} aria-label={`满意度 ${csatScore} 星`}>
+                <Icon name="star" size={11} className="sess-csat-icon" />
+                <span>{csatScore}</span>
+              </span>
+            )}
             <span className="sess-time" title="最近更新时间">
               {fmtListTime(s.updatedAt)}
             </span>
@@ -91,6 +100,14 @@ const SessionItem = memo(function SessionItem({ s, active, unread, inHall = fals
             <span className="last-text">{previewText(s.lastMessage || '') || '（暂无消息）'}</span>
             {unread && <span className="unread-dot" title="有新消息" role="img" aria-label="有新消息" />}
           </span>
+          {tags.length > 0 && (
+            <span className="sess-tags">
+              {tags.slice(0, 2).map((tag) => (
+                <span key={tag} className="sess-tag">{tag}</span>
+              ))}
+              {tags.length > 2 && <span className="sess-tag sess-tag-more">+{tags.length - 2}</span>}
+            </span>
+          )}
         </span>
       </button>
     </div>
@@ -119,6 +136,7 @@ const FILTERS: Array<{ key: Filter; label: string }> = [
 export default function SessionQueue({ sessions, activeId, onSelect, open = false, agent, ready = false }: SessionQueueProps) {
   const [filter, setFilter] = useState<Filter>('reply');
   const [keyword, setKeyword] = useState('');
+  const [selectedTag, setSelectedTag] = useState('');
   const searchInput = useRef<HTMLInputElement | null>(null);
   const [poolOpen, setPoolOpen] = useState(false);
   const [listOpen, setListOpen] = useState(true);
@@ -138,21 +156,15 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
   }, [sessions, activeId, agentId, seen, seenState.agentId]);
   const isUnread = (s: SessionSummary) => s.sessionId !== activeId && hasUnreadMessages(s, seen[s.sessionId]);
 
+  const allTags = useMemo(() => collectSessionTagCounts(sessions), [sessions]);
+
   const { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal } = useMemo(() => {
-    const kw = keyword.trim().toLowerCase();
     const isPool = isAwaitingHuman;
     const isClosed = (s: SessionSummary) => isDone(s.status);
     const isMine = (s: SessionSummary) => s.assignedAgentId === agent?.id;
     // 访客最后发言 = 客服欠一条回复（旧后端无此字段时视为已回复，降级不误报）
     const awaitingReply = (s: SessionSummary) => s.lastMessageRole === 'user';
-    const match = (s: SessionSummary) =>
-      !kw ||
-      s.displayName.toLowerCase().includes(kw) ||
-      visitorDisplayName(s.displayName).toLowerCase().includes(kw) ||
-      (s.visitor?.code || '').toLowerCase().includes(kw) ||
-      shortVisitorCode(s.visitor?.code || '').toLowerCase().includes(kw) ||
-      (s.lastMessage || '').toLowerCase().includes(kw) ||
-      (s.inquiryId || '').toLowerCase().includes(kw);
+    const match = (s: SessionSummary) => matchesSessionFilter(s, { keyword, tag: selectedTag });
     // 与接待总览一致：大厅紧急优先，其余按最近更新时间。
     const pool = sessions
       .filter((s) => isPool(s) && match(s))
@@ -189,7 +201,7 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
       }
     }
     return { pool, others, poolTotal, tabCounts, tabUnread, unreadTotal };
-  }, [sessions, filter, keyword, agent, activeId, seen]);
+  }, [sessions, filter, keyword, selectedTag, agent, activeId, seen]);
 
   useEffect(() => {
     if (!poolTouched.current && poolTotal > 0) setPoolOpen(true);
@@ -199,7 +211,35 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
     setPoolOpen((v) => !v);
   }, []);
 
-  const searching = keyword.trim().length > 0;
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+
+  // 从「数据概览 / 跟进事项 / 接待总览」跳转到指定会话时，切到包含该会话的列表页签，
+  // 避免左侧停在「待回复」空列表而右侧已打开已结束/处理中会话；仅响应 activeId 变化，不干扰用户主动切页签。
+  useEffect(() => {
+    if (!activeId) return;
+    const target = sessionsRef.current.find((s) => s.sessionId === activeId);
+    if (!target || isAwaitingHuman(target)) return;
+    setListOpen(true);
+    if (isDone(target.status)) {
+      if (filterRef.current !== 'closed') setFilter('closed');
+      return;
+    }
+    const isMine = target.assignedAgentId === agent?.id;
+    const awaitingReply = target.lastMessageRole === 'user';
+    const cur = filterRef.current;
+    const visibleInCurrent =
+      cur === 'all' ||
+      (cur === 'reply' && isMine && awaitingReply) ||
+      (cur === 'active' && isMine && !awaitingReply);
+    if (!visibleInCurrent) {
+      setFilter(isMine ? (awaitingReply ? 'reply' : 'active') : 'all');
+    }
+  }, [activeId, agent?.id]);
+
+  const searching = keyword.trim().length > 0 || selectedTag.length > 0;
 
   const renderItem = (s: SessionSummary, inHall = false) => (
     <SessionItem key={s.sessionId} s={s} active={s.sessionId === activeId} unread={isUnread(s)} inHall={inHall} onSelect={onSelect} />
@@ -213,8 +253,8 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
           <input
             ref={searchInput}
             className="queue-search"
-            aria-label="搜索访客或消息"
-            placeholder="搜索访客或消息"
+            aria-label="搜索访客、消息或标签"
+            placeholder="搜索访客、消息或标签"
             value={keyword}
             onChange={(e) => setKeyword(e.target.value)}
           />
@@ -228,6 +268,45 @@ export default function SessionQueue({ sessions, activeId, onSelect, open = fals
           )}
         </div>
       </div>
+
+      {(allTags.length > 0 || selectedTag) && (
+        <div className="queue-tags-bar" role="group" aria-label="按标签筛选">
+          <button
+            type="button"
+            className={`queue-tag-chip${selectedTag === '' ? ' active' : ''}`}
+            aria-pressed={selectedTag === ''}
+            onClick={() => setSelectedTag('')}
+          >
+            全部标签
+          </button>
+          {allTags.map((item) => {
+            const active = selectedTag.toLowerCase() === item.label.toLowerCase();
+            return (
+              <button
+                key={item.label}
+                type="button"
+                className={`queue-tag-chip${active ? ' active' : ''}`}
+                aria-pressed={active}
+                onClick={() => setSelectedTag(active ? '' : item.label)}
+              >
+                <span>{item.label}</span>
+                <small>{item.count}</small>
+              </button>
+            );
+          })}
+          {selectedTag && !allTags.some((item) => item.label.toLowerCase() === selectedTag.toLowerCase()) && (
+            <button
+              type="button"
+              className="queue-tag-chip active"
+              aria-pressed="true"
+              onClick={() => setSelectedTag('')}
+            >
+              <span>{selectedTag}</span>
+              <Icon name="x" size={11} />
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="queue-scroll">
         <div className="queue-section queue-pool" role="group" aria-label="接待大厅">

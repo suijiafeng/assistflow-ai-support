@@ -110,7 +110,8 @@ export default function TicketsPanel({ agent, sessions, onOpenSession }: Tickets
                 className={filter === key ? 'active' : ''}
                 onClick={() => setFilter(key)}
               >
-                {key === 'all' ? '全部' : STATUS_TEXT[key]}（{counts[key]}）
+                {key === 'all' ? '全部' : STATUS_TEXT[key]}
+                <span className="filter-tab-num">{counts[key]}</span>
               </button>
             ))}
           </div>
@@ -128,7 +129,31 @@ export default function TicketsPanel({ agent, sessions, onOpenSession }: Tickets
       {error ? (
         <div className="empty"><Icon name="alert-triangle" size={28} style={{ opacity: .4, marginBottom: 4 }} />加载失败<button className="retry-btn" onClick={load}>重试</button></div>
       ) : loading && !tickets.length ? (
-        <div className="loading-center"><div className="spinner" /></div>
+        <div className="ticket-table-wrap" role="status" aria-label="正在加载跟进事项" aria-busy="true">
+          <table className="ticket-table ticket-table--tickets">
+            <thead>
+              <tr>
+                <th>编号</th><th>状态</th><th>优先级</th><th>事由</th>
+                {isAdmin && <th>负责客服</th>}
+                <th>备注</th><th>更新时间</th><th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Array.from({ length: 4 }, (_, i) => (
+                <tr key={i}>
+                  <td><span className="skel skel-line" style={{ width: 88 }} /></td>
+                  <td><span className="skel skel-line" style={{ width: 52 }} /></td>
+                  <td><span className="skel skel-line" style={{ width: 38 }} /></td>
+                  <td><span className="skel skel-line" style={{ width: 170 }} /></td>
+                  {isAdmin && <td><span className="skel skel-line" style={{ width: 64 }} /></td>}
+                  <td><span className="skel skel-line" style={{ width: 28 }} /></td>
+                  <td><span className="skel skel-line" style={{ width: 112 }} /></td>
+                  <td><span className="skel skel-line" style={{ width: 92 }} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       ) : !visible.length ? (
         filter === 'open' || filter === 'processing' ? (
           <EmptyState

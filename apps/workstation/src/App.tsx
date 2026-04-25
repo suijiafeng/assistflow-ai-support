@@ -120,9 +120,9 @@ const SYSTEM_SUB_VIEWS: SystemSubViewDef[] = [
 const sideDefaultWidth = () => window.innerWidth * 0.2;
 
 function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () => void }) {
-  const { sessions, connected, ready: queueReady } = useQueueEvents();
+  const { sessions, connected, ready: queueReady, patchSession } = useQueueEvents();
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [receptionView, setReceptionView] = useState<ReceptionView>({ focus: 'waiting', keyword: '' });
+  const [receptionView, setReceptionView] = useState<ReceptionView>({ focus: 'waiting', keyword: '', tag: '' });
   const [queueOpen, setQueueOpen] = useState(false);
   const closeQueue = useHistoryBack(queueOpen, () => setQueueOpen(false));
   const [view, setView] = useState<View>('sessions');
@@ -227,8 +227,12 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
               <span className="side-brand-text">
                 <strong>客服工作台</strong>
                 <small>
-                  <i className={`side-dot${connected ? '' : ' off'}`} aria-hidden="true" />
-                  {queueReady ? `${connected ? '实时连接' : '重连中'} · ${poolCount} 位待接待` : '正在同步会话'}
+                  {queueReady ? (
+                    <>
+                      <span className={connected ? undefined : 'side-conn-warn'}>{connected ? '实时连接' : '重连中'}</span>
+                      {` · ${poolCount} 位待接待`}
+                    </>
+                  ) : '正在同步会话'}
                 </small>
               </span>
             </button>
@@ -303,6 +307,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
             session={activeSession}
             lostSession={lostSession}
             onDismissLost={() => setActiveId(null)}
+            onSessionPatched={patchSession}
             agent={agent}
           />
         )}
