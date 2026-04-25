@@ -74,6 +74,43 @@ export interface TicketNote {
   createdAt: string;
 }
 
+export interface SessionNote {
+  id: string;
+  agentId: string;
+  agentName: string;
+  text: string;
+  createdAt: string;
+}
+
+export type CsatScore = 1 | 2 | 3 | 4 | 5;
+
+export interface SessionCsat {
+  score: CsatScore;
+  comment?: string;
+  ratedAt: string;
+  /** 评价时刻该会话的负责客服（仅服务端与工作台可见；避免会话重开换人后归属漂移） */
+  agentId?: string | null;
+  agentName?: string | null;
+}
+
+export interface CsatFeedbackItem {
+  sessionId: string;
+  displayName: string;
+  score: CsatScore;
+  comment: string;
+  ratedAt: string;
+  assignedAgentName: string | null;
+}
+
+export interface CsatMetrics {
+  ratedCount: number;
+  averageScore: number | null;
+  positiveRate: number | null;
+  lowScoreCount: number;
+  distribution: Record<CsatScore, number>;
+  recentLowScores: CsatFeedbackItem[];
+}
+
 export interface Ticket {
   id: string;
   sessionId: string;
@@ -211,6 +248,14 @@ export interface Session {
   createdAt: string;
   updatedAt: string;
   resolvedAt?: string;
+  /** 仅客服可见的会话标签（用于归类与筛选） */
+  tags?: string[];
+  /** 已自动打过标签的意图记录：客服手动移除后不会再重复自动添加 */
+  autoTaggedIntents?: string[];
+  /** 仅客服可见的会话内部备注 */
+  notes?: SessionNote[];
+  /** 访客在会话结束后提交的满意度评价 */
+  csat?: SessionCsat | null;
   /** 发起会话时使用的租户密钥（用于按租户统计，新会话写入，旧数据为 undefined） */
   tenantKey?: string | null;
 }
@@ -248,6 +293,7 @@ export interface Metrics {
   tickets: { open: number; processing: number; resolved: number; highPriority: number };
   ai: { automationRate: number; handoffRate: number };
   workload: { activeTickets: number; activeSessions: number };
+  csat?: CsatMetrics;
 }
 
 /** POST /api/chat 响应（workflow 字段平铺进响应体） */

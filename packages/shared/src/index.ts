@@ -5,3 +5,4 @@ export * from './utils.js';
 export * from './queue.js';
 export * from './visitor.js';
 export * from './urgency.js';
+export * from './tags.js';
