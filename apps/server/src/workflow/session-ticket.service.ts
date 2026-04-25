@@ -19,6 +19,11 @@ export class SessionTicketService {
     this.sse.notifyQueue(this.sessions.getSessionsPayload());
   }
 
+  /** 仅客服可见字段变更（标签、内部备注）：只刷新工作台队列，不向访客推送多余 SSE 事件。 */
+  notifyQueue(): void {
+    this.sse.notifyQueue(this.sessions.getSessionsPayload());
+  }
+
   resolvedTicketsForSession(sessionId: string): Ticket[] {
     return this.tickets.all.filter((t) => t.sessionId === sessionId && t.status === 'resolved');
   }

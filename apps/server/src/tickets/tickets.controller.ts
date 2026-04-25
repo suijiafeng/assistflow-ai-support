@@ -99,7 +99,7 @@ export class TicketsController {
     return {
       ticket: this.workflow.withOwner(updatedTicket),
       session,
-      metrics: this.metrics.buildMetrics(),
+      metrics: this.metrics.buildMetrics(agent),
       saveWarning: await saveWarning(receipt),
     };
   }

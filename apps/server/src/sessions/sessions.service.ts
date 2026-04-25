@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
-import { LIMITS, isUrgentSession } from '@assistflow/shared';
+import { LIMITS, autoTagForIntent, hasSessionTag, isUrgentSession, normalizeSessionTags } from '@assistflow/shared';
 import type {
   Attachment,
+  CsatScore,
   Message,
   Profile,
   Session,
+  SessionCsat,
+  SessionNote,
   SessionSummary,
   Ticket,
   VisitorInfo,
@@ -175,7 +178,8 @@ export class SessionsService implements OnModuleInit {
     return messages;
   }
 
-  async loadDetail(sessionId: string): Promise<{ session: Session | null; messages: Message[] }> {
+  /** 仅回源会话元数据（标签/备注/CSAT 等不需要读回整段对话历史，也避免受消息表异常牵连）。 */
+  async loadSession(sessionId: string): Promise<Session | null> {
     if (!this.sessions.has(sessionId)) {
       const loaded = await this.store.loadSession(sessionId);
       if (loaded && !this.sessions.has(sessionId)) {
@@ -183,6 +187,11 @@ export class SessionsService implements OnModuleInit {
         if (!this.store.enabled) trimMap(this.sessions, LIMITS.MAX_SESSIONS);
       }
     }
+    return this.get(sessionId) ?? null;
+  }
+
+  async loadDetail(sessionId: string): Promise<{ session: Session | null; messages: Message[] }> {
+    await this.loadSession(sessionId);
     if (!this.conversations.has(sessionId)) {
       let loaded: Message[] | null;
       try {
@@ -255,6 +264,17 @@ export class SessionsService implements OnModuleInit {
     const priority = isUrgentSession({ lastMessage: message, workflow }) ? 'high' : 'normal';
     const inquiryId = workflow.inquiry?.id || current?.inquiryId || extractInquiryId(message) || null;
     const displayName = this.buildDisplayName(sessionId, inquiryId, nextProfile, nextVisitor);
+    const prevTags = current?.tags ? [...current.tags] : [];
+    const prevAutoIntents = current?.autoTaggedIntents ? [...current.autoTaggedIntents] : [];
+    const autoTag = autoTagForIntent(workflow.intent);
+    let nextTags = prevTags;
+    let nextAutoIntents = prevAutoIntents;
+    if (autoTag && !prevAutoIntents.includes(workflow.intent)) {
+      nextAutoIntents = [...prevAutoIntents, workflow.intent];
+      if (!hasSessionTag(prevTags, autoTag) && prevTags.length < LIMITS.MAX_SESSION_TAGS) {
+        nextTags = [...prevTags, autoTag];
+      }
+    }
     const session: Session = {
       sessionId,
       displayName,
@@ -275,10 +295,100 @@ export class SessionsService implements OnModuleInit {
       workflow,
       createdAt: current?.createdAt || now,
       updatedAt: now,
+      ...(current?.resolvedAt && status === 'closed' ? { resolvedAt: current.resolvedAt } : {}),
+      ...(nextTags.length || current?.tags ? { tags: nextTags } : {}),
+      ...(nextAutoIntents.length ? { autoTaggedIntents: nextAutoIntents } : {}),
+      ...(current?.notes?.length ? { notes: current.notes } : {}),
+      ...(current?.csat ? { csat: current.csat } : {}),
       // 会话建立时绑定租户，之后不随消息改写（防止拿别的租户 siteKey 把会话「搬走」）
       tenantKey: current?.tenantKey ?? tenantKey ?? null,
     };
     return this.setSession(session, receipt);
+  }
+
+  updateTags(sessionId: string, tags: string[], receipt?: WriteReceipt): Session | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const normalized = normalizeSessionTags(tags);
+    return this.setSession({
+      ...session,
+      tags: normalized,
+      updatedAt: new Date().toISOString(),
+    }, receipt);
+  }
+
+  addNote(
+    sessionId: string,
+    input: { agentId: string; agentName: string; text: string },
+    receipt?: WriteReceipt,
+  ): { session: Session; note: SessionNote } | null {
+    const session = this.sessions.get(sessionId);
+    if (!session) return null;
+    const now = new Date().toISOString();
+    const note: SessionNote = {
+      id: randomUUID(),
+      agentId: input.agentId,
+      agentName: input.agentName,
+      text: input.text.trim().slice(0, LIMITS.MAX_SESSION_NOTE_LENGTH),
+      createdAt: now,
+    };
+    const nextNotes = [...(session.notes || []), note].slice(-LIMITS.MAX_SESSION_NOTES);
+    const updated = this.setSession({
+      ...session,
+      notes: nextNotes,
+      updatedAt: now,
+    }, receipt);
+    return { session: updated, note };
+  }
+
+  deleteNote(
+    sessionId: string,
+    noteId: string,
+    agent: { id: string; role: string },
+    receipt?: WriteReceipt,
+  ): { status: 'ok'; session: Session } | { status: 'not_found' | 'forbidden' } {
+    const session = this.sessions.get(sessionId);
+    if (!session || !session.notes?.length) return { status: 'not_found' };
+    const note = session.notes.find((item) => item.id === noteId);
+    if (!note) return { status: 'not_found' };
+    if (agent.role !== 'admin' && note.agentId !== agent.id) {
+      return { status: 'forbidden' };
+    }
+    const nextNotes = session.notes.filter((item) => item.id !== noteId);
+    const updated = this.setSession({
+      ...session,
+      notes: nextNotes,
+      updatedAt: new Date().toISOString(),
+    }, receipt);
+    return { status: 'ok', session: updated };
+  }
+
+  submitCsat(
+    sessionId: string,
+    input: { score: CsatScore; comment?: string },
+    receipt?: WriteReceipt,
+  ):
+    | { status: 'ok'; session: Session; csat: SessionCsat }
+    | { status: 'not_found' | 'not_closed' | 'already_rated'; csat?: SessionCsat | null } {
+    const session = this.sessions.get(sessionId);
+    if (!session) return { status: 'not_found' };
+    if (session.status !== 'closed') return { status: 'not_closed' };
+    if (session.csat) return { status: 'already_rated', csat: session.csat };
+    const ratedAt = new Date().toISOString();
+    const comment = input.comment?.trim().slice(0, LIMITS.MAX_CSAT_COMMENT_LENGTH);
+    const csat: SessionCsat = {
+      score: input.score,
+      ...(comment ? { comment } : {}),
+      ratedAt,
+      agentId: session.assignedAgentId ?? null,
+      agentName: session.assignedAgentName ?? null,
+    };
+    const updated = this.setSession({
+      ...session,
+      csat,
+      updatedAt: ratedAt,
+    }, receipt);
+    return { status: 'ok', session: updated, csat };
   }
 
   syncFromTicket(ticket: Ticket, receipt: WriteReceipt, agent: { id: string; name: string }, statusChanged = true): Session | null {

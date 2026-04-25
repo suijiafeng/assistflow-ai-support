@@ -1,5 +1,5 @@
 import { Injectable, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
-import type { DailyMetricPoint, Metrics } from '@assistflow/shared';
+import type { CsatFeedbackItem, CsatMetrics, CsatScore, DailyMetricPoint, Metrics, Session } from '@assistflow/shared';
 import { SessionsService } from '../sessions/sessions.service.js';
 import { TicketsService } from '../tickets/tickets.service.js';
 import { StoreService } from '../store/store.service.js';
@@ -55,7 +55,7 @@ export class MetricsService implements OnApplicationBootstrap, OnModuleDestroy {
     return [...past, today].slice(-days);
   }
 
-  buildMetrics(): Metrics {
+  buildMetrics(agent?: { id: string; role: string }): Metrics {
     const sessionList = this.sessions.list();
     const tickets = this.tickets.all;
     const totalSessions = sessionList.length;
@@ -96,6 +96,59 @@ export class MetricsService implements OnApplicationBootstrap, OnModuleDestroy {
         activeTickets: openTicketCount + processingTicketCount,
         activeSessions: sessionList.filter((session) => session.status !== 'closed').length,
       },
+      csat: this.buildCsatMetrics(sessionList, agent),
+    };
+  }
+
+  private buildCsatMetrics(sessionList: Session[], agent?: { id: string; role: string }): CsatMetrics {
+    const distribution: Record<CsatScore, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+    let ratedCount = 0;
+    let scoreSum = 0;
+    let positiveCount = 0;
+    let lowScoreCount = 0;
+    const lowScores: CsatFeedbackItem[] = [];
+
+    for (const session of sessionList) {
+      const score = session.csat?.score;
+      if (score !== 1 && score !== 2 && score !== 3 && score !== 4 && score !== 5) continue;
+      ratedCount += 1;
+      scoreSum += score;
+      distribution[score] += 1;
+      if (score >= 4) positiveCount += 1;
+      if (score <= 3) {
+        lowScoreCount += 1;
+        // 未传入身份上下文（如定时快照或匿名内部调用）绝不暴露低分明细。
+        if (!agent) continue;
+        // 优先使用评价时刻固化的负责客服，兼容旧记录缺省时回退到当前 assignedAgent。
+        const hasRecordedOwner = session.csat?.agentId !== undefined;
+        const ownerAgentId = hasRecordedOwner ? (session.csat!.agentId ?? null) : (session.assignedAgentId ?? null);
+        const ownerAgentName = hasRecordedOwner ? (session.csat!.agentName ?? null) : (session.assignedAgentName ?? null);
+        const visible = agent.role === 'admin'
+          || (ownerAgentId !== null
+            ? ownerAgentId === agent.id
+            : (!session.assignedAgentId || session.assignedAgentId === agent.id));
+        if (visible) {
+          lowScores.push({
+            sessionId: session.sessionId,
+            displayName: session.displayName,
+            score,
+            comment: session.csat?.comment || '',
+            ratedAt: session.csat?.ratedAt || session.updatedAt,
+            assignedAgentName: ownerAgentName,
+          });
+        }
+      }
+    }
+
+    lowScores.sort((a, b) => (b.ratedAt || '').localeCompare(a.ratedAt || ''));
+
+    return {
+      ratedCount,
+      averageScore: ratedCount ? Number((scoreSum / ratedCount).toFixed(1)) : null,
+      positiveRate: ratedCount ? Math.round((positiveCount / ratedCount) * 100) : null,
+      lowScoreCount,
+      distribution,
+      recentLowScores: lowScores.slice(0, 10),
     };
   }
 }

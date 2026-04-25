@@ -4,16 +4,19 @@ import {
   Body,
   ConflictException,
   Controller,
+  Delete,
   ForbiddenException,
   Get,
   NotFoundException,
   Param,
   Post,
+  Put,
   Req,
   Sse,
   UseGuards,
 } from '@nestjs/common';
-import type { Message, Session } from '@assistflow/shared';
+import { SkipThrottle, Throttle, ThrottlerGuard } from '@nestjs/throttler';
+import type { CsatScore, Message, Session } from '@assistflow/shared';
 import { Observable, filter, map } from 'rxjs';
 import { AgentAuthGuard } from '../auth/auth.guard.js';
 import { AuthService, type AuthenticatedAgent } from '../auth/auth.service.js';
@@ -21,7 +24,7 @@ import { MetricsService } from '../metrics/metrics.service.js';
 import { normalizeAttachments, normalizeProfile } from '../common/normalize.js';
 import { REVOKED_EVENT, SseService, type SseMessage } from '../sse/sse.service.js';
 import { SessionAccessGuard, type SessionAccess } from './session-access.guard.js';
-import { toVisitorPayload } from './visitor-view.js';
+import { toVisitorCsat, toVisitorPayload, toVisitorSession } from './visitor-view.js';
 import { SessionTicketService } from '../workflow/session-ticket.service.js';
 import { SessionsService } from './sessions.service.js';
 import { AgentAuditService } from '../agent/audit.js';
@@ -148,7 +151,7 @@ export class SessionsController {
       return {
         session,
         tickets: this.workflow.resolvedTicketsForSession(sessionId),
-        metrics: this.metrics.buildMetrics(),
+        metrics: this.metrics.buildMetrics(agent),
       };
     }
     if (body?.expectedLastMessageId !== undefined &&
@@ -179,7 +182,7 @@ export class SessionsController {
       session: updatedSession,
       tickets: resolvedTickets,
       saveWarning: await saveWarning(receipt),
-      metrics: this.metrics.buildMetrics(),
+      metrics: this.metrics.buildMetrics(agent),
     };
   }
 
@@ -284,6 +287,146 @@ export class SessionsController {
     this.sessions.setSession(updatedSession);
     this.workflow.notify(sessionId);
     return { session: updatedSession };
+  }
+
+  /** 更新会话标签（仅客服可见，持久化并实时推送至队列与详情）。 */
+  @UseGuards(AgentAuthGuard)
+  @Put(':sessionId/tags')
+  async updateTags(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+    if (!Array.isArray(body?.tags)) {
+      throw new BadRequestException({ error: 'tags must be an array' });
+    }
+    const seen = new Set<string>();
+    const cleaned: string[] = [];
+    for (const raw of body.tags) {
+      if (typeof raw !== 'string') {
+        throw new BadRequestException({ error: 'invalid tag value' });
+      }
+      const tag = raw.trim().replace(/\s+/g, ' ');
+      if (!tag) continue;
+      if (tag.length > LIMITS.MAX_SESSION_TAG_LENGTH) {
+        throw new BadRequestException({ error: `单个标签最多 ${LIMITS.MAX_SESSION_TAG_LENGTH} 个字符` });
+      }
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push(tag);
+      if (cleaned.length > LIMITS.MAX_SESSION_TAGS) {
+        throw new BadRequestException({ error: `最多添加 ${LIMITS.MAX_SESSION_TAGS} 个标签` });
+      }
+    }
+    const current = await this.sessions.loadSession(sessionId);
+    if (!current) throw new NotFoundException({ error: 'session not found' });
+    const agent = req.agent as AuthenticatedAgent;
+    this.assertOwnerOrUnassigned(current, agent);
+    const receipt = createWriteReceipt();
+    const updated = this.sessions.updateTags(sessionId, cleaned, receipt)!;
+    this.workflow.notifyQueue();
+    return { session: updated, saveWarning: await saveWarning(receipt) };
+  }
+
+  /** 添加会话内部备注（仅客服可见，访客接口绝不下发）。 */
+  @UseGuards(AgentAuthGuard)
+  @Post(':sessionId/notes')
+  async addNote(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+    if (typeof body?.text !== 'string') {
+      throw new BadRequestException({ error: '备注内容不能为空' });
+    }
+    const text = body.text.trim();
+    if (!text) {
+      throw new BadRequestException({ error: '备注内容不能为空' });
+    }
+    if (text.length > LIMITS.MAX_SESSION_NOTE_LENGTH) {
+      throw new BadRequestException({ error: `备注内容最多 ${LIMITS.MAX_SESSION_NOTE_LENGTH} 字` });
+    }
+    const current = await this.sessions.loadSession(sessionId);
+    if (!current) throw new NotFoundException({ error: 'session not found' });
+    const agent = req.agent as AuthenticatedAgent;
+    this.assertOwnerOrUnassigned(current, agent);
+    const receipt = createWriteReceipt();
+    const added = this.sessions.addNote(sessionId, { agentId: agent.id, agentName: agent.name, text }, receipt)!;
+    this.workflow.notifyQueue();
+    return { session: added.session, note: added.note, saveWarning: await saveWarning(receipt) };
+  }
+
+  /** 删除会话内部备注（仅备注作者或管理员可删）。 */
+  @UseGuards(AgentAuthGuard)
+  @Delete(':sessionId/notes/:noteId')
+  async deleteNote(
+    @Param('sessionId') sessionId: string,
+    @Param('noteId') noteId: string,
+    @Req() req: any,
+  ) {
+    const current = await this.sessions.loadSession(sessionId);
+    if (!current) throw new NotFoundException({ error: 'session not found' });
+    const agent = req.agent as AuthenticatedAgent;
+    this.assertOwnerOrUnassigned(current, agent);
+    const receipt = createWriteReceipt();
+    const result = this.sessions.deleteNote(sessionId, noteId, agent, receipt);
+    if (result.status !== 'ok') {
+      if (result.status === 'forbidden') throw new ForbiddenException({ error: '只能删除自己添加的备注' });
+      throw new NotFoundException({ error: 'note not found' });
+    }
+    this.workflow.notifyQueue();
+    return { session: result.session, deleted: true, saveWarning: await saveWarning(receipt) };
+  }
+
+  /** 访客满意度评价（仅携带有效访客令牌的本人可在会话结束后提交一次）。 */
+  @SkipThrottle({ login: true })
+  @UseGuards(ThrottlerGuard)
+  @Throttle({ chat: { ttl: 60000, limit: 20 } })
+  @Post(':sessionId/csat')
+  async submitCsat(@Param('sessionId') sessionId: string, @Body() body: any, @Req() req: any) {
+    const token = req.headers['x-visitor-token'] as string | undefined;
+    if (!this.auth.verifyVisitorToken(token, sessionId)) {
+      throw new ForbiddenException({ error: 'visitor_token_required', detail: '提交评价需要出示当前会话的访客令牌' });
+    }
+    const rawScore = body?.score;
+    if (typeof rawScore !== 'number' || !Number.isInteger(rawScore) || rawScore < 1 || rawScore > 5) {
+      throw new BadRequestException({ error: 'invalid_csat_score', detail: '评分必须为 1 到 5 的整数' });
+    }
+    if (body?.comment !== undefined && body?.comment !== null && typeof body.comment !== 'string') {
+      throw new BadRequestException({ error: 'invalid_csat_comment', detail: '评价内容格式无效' });
+    }
+    const comment = typeof body?.comment === 'string' ? body.comment.trim() : '';
+    if (comment.length > LIMITS.MAX_CSAT_COMMENT_LENGTH) {
+      throw new BadRequestException({
+        error: 'csat_comment_too_long',
+        detail: `评价内容最多 ${LIMITS.MAX_CSAT_COMMENT_LENGTH} 字`,
+      });
+    }
+    const headerSiteKey = String((req.headers['x-site-key'] as string) || '').trim();
+    const bodySiteKey = String(body?.siteKey || '').trim();
+    if (headerSiteKey && bodySiteKey && headerSiteKey !== bodySiteKey) {
+      throw new ForbiddenException({ error: 'session_tenant_mismatch' });
+    }
+    // submitCsat 后会调 workflow.notify 推 session SSE，需确保冷会话消息已在缓存中，避免推送空消息数组。
+    await this.sessions.loadDetail(sessionId);
+    const current = this.sessions.get(sessionId);
+    if (!current) throw new NotFoundException({ error: 'session not found' });
+    const siteKey = headerSiteKey || bodySiteKey;
+    if (siteKey && current.tenantKey && current.tenantKey !== siteKey) {
+      throw new ForbiddenException({ error: 'session_tenant_mismatch' });
+    }
+    const receipt = createWriteReceipt();
+    const result = this.sessions.submitCsat(sessionId, { score: rawScore as CsatScore, comment }, receipt);
+    if (result.status !== 'ok') {
+      if (result.status === 'not_found') throw new NotFoundException({ error: 'session not found' });
+      if (result.status === 'not_closed') {
+        throw new ConflictException({ error: 'session_not_closed', detail: '仅可在会话结束后提交满意度评价' });
+      }
+      throw new ConflictException({
+        error: 'csat_already_submitted',
+        detail: '该会话已完成满意度评价',
+        csat: toVisitorCsat(result.csat),
+      });
+    }
+    this.workflow.notify(sessionId);
+    return {
+      session: toVisitorSession(result.session),
+      csat: toVisitorCsat(result.csat),
+      saveWarning: await saveWarning(receipt),
+    };
   }
 
   /**

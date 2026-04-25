@@ -1,5 +1,6 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, Req, UseGuards } from '@nestjs/common';
 import { AgentAuthGuard } from '../auth/auth.guard.js';
+import type { AuthenticatedAgent } from '../auth/auth.service.js';
 import { appConfig } from '../config.js';
 import { AiService } from '../ai/ai.service.js';
 import { KnowledgeService } from '../knowledge/knowledge.service.js';
@@ -48,8 +49,8 @@ export class MetaController {
 
   @UseGuards(AgentAuthGuard)
   @Get('metrics')
-  metricsHandler() {
-    return this.metrics.buildMetrics();
+  metricsHandler(@Req() req: any) {
+    return this.metrics.buildMetrics(req.agent as AuthenticatedAgent);
   }
 
   @UseGuards(AgentAuthGuard)

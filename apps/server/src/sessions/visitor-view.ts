@@ -1,5 +1,5 @@
 import { LIMITS } from '@assistflow/shared';
-import type { AgentActionCard, Message, Session } from '@assistflow/shared';
+import type { AgentActionCard, Message, Session, SessionCsat } from '@assistflow/shared';
 
 /**
  * 访客侧可见字段的白名单。访客令牌只证明「这是你的会话」，不代表能看客服的内部判断：
@@ -19,6 +19,8 @@ export interface VisitorMessage {
   agentAction?: Pick<AgentActionCard, 'id' | 'title' | 'summary' | 'status' | 'demo'> | null;
 }
 
+export type VisitorCsat = Pick<SessionCsat, 'score' | 'comment' | 'ratedAt'>;
+
 export interface VisitorSession {
   sessionId: string;
   status: Session['status'];
@@ -26,8 +28,18 @@ export interface VisitorSession {
   needHuman: boolean;
   assignedAgentName: string | null;
   visitor: { code: string; createdAt: string | null } | null;
+  csat?: VisitorCsat;
   createdAt: string;
   updatedAt: string;
+}
+
+export function toVisitorCsat(csat: SessionCsat | null | undefined): VisitorCsat | undefined {
+  if (!csat) return undefined;
+  return {
+    score: csat.score,
+    ...(csat.comment ? { comment: csat.comment } : {}),
+    ratedAt: csat.ratedAt,
+  };
 }
 
 export function toVisitorAction(action: AgentActionCard): NonNullable<VisitorMessage['agentAction']> {
@@ -54,12 +66,14 @@ export function toVisitorMessage(m: Message): VisitorMessage {
 
 export function toVisitorSession(s: Session | null | undefined): VisitorSession | null {
   if (!s) return null;
+  const csat = toVisitorCsat(s.csat);
   return {
     sessionId: s.sessionId,
     status: s.status,
     needHuman: Boolean(s.needHuman),
     assignedAgentName: s.status === 'assigned' ? s.assignedAgentName ?? null : null,
     visitor: s.visitor?.code ? { code: s.visitor.code, createdAt: s.visitor.createdAt ?? null } : null,
+    ...(csat ? { csat } : {}),
     createdAt: s.createdAt,
     updatedAt: s.updatedAt,
   };

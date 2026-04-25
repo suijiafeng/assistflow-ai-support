@@ -293,7 +293,7 @@ export interface Metrics {
   tickets: { open: number; processing: number; resolved: number; highPriority: number };
   ai: { automationRate: number; handoffRate: number };
   workload: { activeTickets: number; activeSessions: number };
-  csat?: CsatMetrics;
+  csat: CsatMetrics;
 }
 
 /** POST /api/chat 响应（workflow 字段平铺进响应体） */
