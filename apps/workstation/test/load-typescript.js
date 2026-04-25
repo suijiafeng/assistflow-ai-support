@@ -17,7 +17,12 @@ export async function loadTypeScript(sourceUrl) {
   for (const item of imports) {
     const specifier = item.fileName;
     if (specifier.startsWith('node:')) continue;
-    const resolved = pathToFileURL(require.resolve(specifier)).href;
+    let resolved;
+    try {
+      resolved = pathToFileURL(require.resolve(specifier)).href;
+    } catch {
+      resolved = import.meta.resolve(specifier);
+    }
     // preProcessFile 的 pos 指向引号，end 仍按 specifier 的长度计算。
     output = output.slice(0, item.pos + 1) + resolved + output.slice(item.end + 1);
   }

@@ -57,18 +57,22 @@ test('A5：回复生成期间同一会话又来一条消息，两条都保留且
   assert.ok(idxB > idxA + 1);
 });
 
-test('A5：AI 生成期间客服插话，客服消息不会被覆盖', async () => {
+test('A5：AI 生成期间客服插话接管，中止半截机器人回复并保留访客与客服消息', async () => {
   const sessionId = `v-conc-b-${Date.now()}`;
   const slow = streamChat(sessionId, '你们的报价是多少？');
   await sleep(300);
   const posted = await server.request('POST', `/api/sessions/${sessionId}/messages`, { content: '我是人工客服，我来跟进' }, { authorization: `Bearer ${server.agentToken}` });
   assert.equal(posted.status, 201);
-  await slow;
+  const slowRes = await slow;
+  assert.equal(slowRes.status, 200);
   const { data } = await server.detail(sessionId);
   const contents = data.messages.map((m) => m.content);
-  assert.ok(contents.includes('我是人工客服，我来跟进'), JSON.stringify(contents));
-  assert.ok(contents.some((c) => c.startsWith('慢0')));
+  assert.equal(data.session.status, 'assigned');
   assert.equal(contents[0], '你们的报价是多少？');
+  assert.ok(contents.includes('我是人工客服，我来跟进'), JSON.stringify(contents));
+  // 920912e 起人工接管会中止在途 AI 生成并丢弃半截回复，历史只留访客与客服消息
+  assert.equal(contents.some((c) => c.startsWith('慢0')), false, JSON.stringify(contents));
+  assert.deepEqual(data.messages.map((m) => m.actor), ['customer', 'agent']);
 });
 
 test('A6：第一条回复生成期间，不带访客令牌的请求被拒', async () => {
