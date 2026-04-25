@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createMessageArchive, type ArchivedAction, type ArchivedMessage } from '@assistflow/shared';
+import { createMessageArchive, type ArchivedAction, type ArchivedMessage, type CsatScore, type SessionCsat } from '@assistflow/shared';
 import { loadVisitorId, ensureVisitorId, isVisitorIdValid, resetVisitorId } from '../visitorId.js';
 import { mergeMessageSnapshot, newId, normalizeMessages, retryPayload, streamChat, type PendingImage, type UiMessage } from '../chatApi.js';
 import { loadVisitorToken, saveVisitorToken, visitorAuthHeaders, withVisitorQuery } from '../visitorToken.js';
@@ -59,6 +59,9 @@ export function useChatSession({
   // 会话是否处于人工接管态：接管期间 AI 让位，需要在界面上说明并给「切回 AI」的出口
   // 会话接待状态（来自服务端 session.status）：bot / waiting_human / assigned / …
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
+  const [csat, setCsat] = useState<SessionCsat | null>(null);
+  const [submittingCsat, setSubmittingCsat] = useState(false);
+  const submittingCsatRef = useRef(false);
   const timeline = useRef<ArchivedMessage[]>([]);
   const [saveWarning, setSaveWarning] = useState<'failed' | 'pending' | null>(null);
   const noteReceipt = useCallback((warning: unknown) => {
@@ -118,6 +121,7 @@ export function useChatSession({
     if (updatedAt && updatedAt < sessionUpdatedAtRef.current) return;
     if (updatedAt) sessionUpdatedAtRef.current = updatedAt;
     setSessionStatus(session.status ?? null);
+    setCsat(session.csat ?? null);
   }, []);
 
   const disconnect = useCallback(() => {
@@ -138,6 +142,9 @@ export function useChatSession({
     setSessionId(sid);
     sessionUpdatedAtRef.current = 0;
     setSessionStatus(null);
+    setCsat(null);
+    submittingCsatRef.current = false;
+    setSubmittingCsat(false);
     setSaveWarning(null);
     setConnection('idle');
     setKeyInvalid(false);
@@ -159,6 +166,7 @@ export function useChatSession({
           status: response.status,
           retryAfter: Number(response.headers.get('retry-after')) || 0,
           code: data?.msg || data?.error,
+          data: data?.data ?? null,
         });
       return data?.data ?? data;
     },
@@ -520,10 +528,52 @@ export function useChatSession({
     }
   }, [requestJson, setMessages, siteKey, tenantId, activate, applySession, updateAction, messages, noteReceipt]);
 
+  const submitCsat = useCallback(async (score: CsatScore, comment = '') => {
+    const sid = sessionIdRef.current;
+    if (!sid || submittingCsatRef.current) return;
+    const scope = scopeRef.current;
+    const isCurrent = () => scopeRef.current === scope && sessionIdRef.current === sid;
+    submittingCsatRef.current = true;
+    setSubmittingCsat(true);
+    try {
+      const data = await requestJson(`/api/sessions/${encodeURIComponent(sid)}/csat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...visitorAuthHeaders(sid),
+          ...(siteKey ? { 'x-site-key': siteKey } : {}),
+        },
+        body: JSON.stringify({ score, comment: comment.trim(), siteKey }),
+      });
+      if (!isCurrent()) return;
+      noteReceipt(data?.saveWarning);
+      if (data?.session) applySession(data.session);
+      if (data?.csat) setCsat(data.csat);
+    } catch (error: any) {
+      if (!isCurrent()) return;
+      if (error?.status === 409 && error?.code === 'csat_already_submitted' && error?.data?.csat) {
+        setCsat(error.data.csat);
+        return;
+      }
+      if (error?.status === 429) {
+        startCooldown(error?.retryAfter > 0 ? error.retryAfter : 10);
+      }
+      throw error;
+    } finally {
+      if (isCurrent()) {
+        submittingCsatRef.current = false;
+        setSubmittingCsat(false);
+      }
+    }
+  }, [requestJson, siteKey, noteReceipt, applySession, startCooldown]);
+
   return {
     connection,
     messages,
     sessionClosed: sessionStatus === 'closed',
+    csat,
+    submittingCsat,
+    submitCsat,
     humanAssigned,
     waitingHuman,
     saveWarning,

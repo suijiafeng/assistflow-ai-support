@@ -66,12 +66,10 @@ export default `
   display: inline-flex; align-items: center; justify-content: center; }
 .title-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .title-name { font-size: 16px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* 状态文字在桌面和手机都可读；圆点只表示已有会话的实际连接状态。 */
-.head .sub { font-size: 12px; line-height: 1.4; font-weight: 400; display: flex; align-items: center; gap: 6px; color: #c0ceca; }
-.head .sub.ok .dot { background: #2dd4bf; }
-.head .sub.busy .dot { background: #fbbf24; }
+/* 状态文字直接表达连接与接待状态，不再附加装饰圆点 */
+.head .sub { font-size: 12px; line-height: 1.4; font-weight: 400; display: block; color: #c0ceca; }
+.head .sub.busy { color: #fbbf24; }
 .head .sub.unavailable { color: #fda4af; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; flex-shrink: 0; }
 .x { background: transparent; border: none; color: #fff; font-size: 22px; cursor: pointer; line-height: 1;
   width: 36px; height: 36px; border-radius: 8px; flex-shrink: 0; transition: background .15s; }
 .x:hover { background: rgba(255,255,255,.12); }
@@ -160,14 +158,15 @@ textarea::placeholder { color: #75817e; }
 .md-pre code { background: none; padding: 0; font-size: 12px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .imgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
-.imgs img { width: 140px; max-width: 100%; height: 104px; object-fit: contain; display: block; background: #eef1ef; }
+.imgs img { width: 140px; max-width: 100%; height: 104px; aspect-ratio: 140 / 104; object-fit: contain; display: block; background: #eef1ef; }
 .image-link { display: block; max-width: 100%; overflow: hidden; border-radius: 8px; }
 .toolbar { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .tool { background: transparent; border: none; font-size: 18px; cursor: pointer; line-height: 1; color: #6c6f72;
   width: 34px; height: 34px; padding: 0; flex-shrink: 0; border-radius: 8px; transition: background .15s;
   display: flex; align-items: center; justify-content: center; }
 .tool:hover, .tool.active { background: var(--afw-brand-soft); color: var(--afw-brand); }
-.tool.handoff-tool { flex: none; width: auto; padding: 4px 8px; font-size: 14px; color: var(--afw-brand); }
+.tool.handoff-tool { flex: none; width: auto; padding: 4px 8px; font-size: 13px; color: #52635f; }
+.tool.handoff-tool:hover:not(:disabled) { color: var(--afw-brand); }
 .tool.handoff-tool:disabled { opacity: .55; cursor: not-allowed; }
 .key-hint { margin-left: auto; color: #75817e; font-size: 12px; white-space: nowrap; }
 @container (max-width: 380px) { .key-hint { display: none; } }
@@ -182,7 +181,7 @@ textarea::placeholder { color: #75817e; }
 .quick-questions button:hover, .quick-questions button:focus-visible { color: var(--afw-brand); background: var(--afw-brand-soft); }
 .previews { display: flex; gap: 8px; padding: 8px 10px 0; flex-wrap: wrap; }
 .thumb { position: relative; }
-.thumb img { width: 52px; height: 52px; object-fit: cover; border-radius: 8px; border: 1px solid #e2e8f0; }
+.thumb img { width: 52px; height: 52px; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; border: 1px solid #e2e8f0; background: #eef1ef; display: block; }
 .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%;
   border: none; background: #64748b; color: #fff; font-size: 12px; line-height: 1; cursor: pointer; }
 .emoji-pop { position: absolute; bottom: calc(100% - 1px); right: 14px; left: 14px;
@@ -237,4 +236,48 @@ textarea::placeholder { color: #75817e; }
 .agent-card-actions button { min-height: 38px; border: 1px solid #d5e0dc; color: #33443f; background: #fff; border-radius: 7px; padding: 7px 12px; font-size: 14px; cursor: pointer; }
 .agent-card-actions .primary { border: 0; background: var(--afw-brand); color: #fff; }
 .agent-card-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.csat-card { margin: 18px 0 4px; padding: 14px 16px; border: 1px solid #d5e0dc; border-radius: 10px;
+  background: #f8faf9; color: #243230; }
+.csat-card--done { background: #f8faf9; border-color: #dce3e1; }
+.csat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.csat-head strong { font-size: 14px; font-weight: 600; color: #1b2a28; line-height: 1.5; }
+.csat-time { font-size: 12px; color: #667470; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+.csat-stars-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.csat-stars { display: inline-flex; align-items: center; gap: 2px; }
+.csat-star { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: #b8c4c0; cursor: pointer;
+  transition: color .12s ease, background .12s ease, transform .1s ease; }
+.csat-star:hover:not(:disabled) { background: rgba(217, 119, 6, .08); transform: scale(1.06); }
+.csat-star.on { color: #d97706; }
+.csat-star:disabled { opacity: .55; cursor: not-allowed; }
+.csat-label { font-size: 13px; color: #667470; font-variant-numeric: tabular-nums; }
+.csat-label.picked { color: #92400e; font-weight: 500; }
+.csat-extra { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.csat-textarea { width: 100%; min-height: 56px; max-height: 110px; padding: 8px 10px; resize: vertical;
+  border: 1px solid #d5e0dc; border-radius: 8px; background: #fff; color: #243230;
+  font-family: inherit; font-size: 14px; line-height: 1.5; outline: none; }
+.csat-textarea:focus { border-color: var(--afw-brand); box-shadow: 0 0 0 3px rgba(var(--afw-brand-rgb),.12); }
+.csat-error { margin: 0; padding: 7px 10px; border-radius: 6px; background: #fff0ed; color: #b42318; font-size: 13px; line-height: 1.5; }
+.csat-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.csat-count { font-size: 12px; color: #667470; font-variant-numeric: tabular-nums; }
+.csat-submit { min-height: 36px; padding: 0 16px; border: 0; border-radius: 8px;
+  background: var(--afw-brand); color: #fff; font-size: 14px; font-weight: 600; cursor: pointer;
+  transition: opacity .15s ease; }
+.csat-submit:hover:not(:disabled) { opacity: .92; }
+.csat-submit:disabled { opacity: .55; cursor: not-allowed; }
+.csat-summary { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.csat-stars-static { display: inline-flex; align-items: center; gap: 2px; }
+.csat-star-glyph { display: inline-flex; color: #c4cfcb; }
+.csat-star-glyph.on { color: #d97706; }
+.csat-star-glyph svg { width: 16px; height: 16px; }
+.csat-score-text { font-size: 13px; font-weight: 500; color: #33443f; font-variant-numeric: tabular-nums; }
+.csat-comment-text { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: #fff; border: 1px solid #e2eae7;
+  font-size: 13px; line-height: 1.6; color: #33443f; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .csat-textarea { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .csat-star { transition: none; }
+  .csat-star:hover:not(:disabled) { transform: none; }
+}
 `;

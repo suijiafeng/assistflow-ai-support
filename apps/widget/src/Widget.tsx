@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fmtTime, linkParts, previewImage, type AgentActionCard } from '@assistflow/shared';
+import { CSAT_LABELS, LIMITS, fmtTime, linkParts, previewImage, type AgentActionCard, type CsatScore, type SessionCsat } from '@assistflow/shared';
 import { Markdown } from './markdown.js';
 import { newId, type PendingImage } from './chatApi.js';
 import { useDraggablePanel, type ResizeDir } from './hooks/useDraggablePanel.js';
@@ -76,6 +76,149 @@ function ActionCard({ action, decidingId, error, onDecide, unavailable }: {
         </div>
       )}
     </section>
+  );
+}
+
+const CSAT_SCORES: readonly CsatScore[] = [1, 2, 3, 4, 5];
+
+function StarIcon({ filled }: { filled: boolean }) {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </svg>
+  );
+}
+
+function CsatCard({ csat, submitting, onSubmit }: {
+  csat: SessionCsat | null;
+  submitting: boolean;
+  onSubmit: (score: CsatScore, comment: string) => Promise<void>;
+}) {
+  const [selected, setSelected] = useState<CsatScore | null>(null);
+  const [hovered, setHovered] = useState<CsatScore | null>(null);
+  const [comment, setComment] = useState('');
+  const [error, setError] = useState('');
+  const starRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  if (csat) {
+    const label = CSAT_LABELS[csat.score] || `${csat.score} 分`;
+    return (
+      <section className="csat-card csat-card--done" role="status" aria-label="满意度评价结果">
+        <div className="csat-head">
+          <strong>感谢您的评价</strong>
+          {fmtTime(csat.ratedAt) && <span className="csat-time">{fmtTime(csat.ratedAt)}</span>}
+        </div>
+        <div className="csat-summary">
+          <span className="csat-stars-static" aria-label={`${csat.score} 星，${label}`}>
+            {CSAT_SCORES.map((n) => (
+              <span key={n} className={`csat-star-glyph${n <= csat.score ? ' on' : ''}`}>
+                <StarIcon filled={n <= csat.score} />
+              </span>
+            ))}
+          </span>
+          <span className="csat-score-text">{csat.score} 分 · {label}</span>
+        </div>
+        {csat.comment && <p className="csat-comment-text">{csat.comment}</p>}
+      </section>
+    );
+  }
+
+  const displayScore = hovered ?? selected;
+
+  const onStarKeyDown = (index: number, e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const next = Math.min(CSAT_SCORES.length - 1, index + 1);
+      setSelected(CSAT_SCORES[next]);
+      setError('');
+      starRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const prev = Math.max(0, index - 1);
+      setSelected(CSAT_SCORES[prev]);
+      setError('');
+      starRefs.current[prev]?.focus();
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected || submitting) return;
+    setError('');
+    try {
+      await onSubmit(selected, comment);
+    } catch (err: any) {
+      if (err?.code === 'session_not_closed') setError('会话已重新开启，暂无需评价');
+      else if (err?.status === 429) setError('操作太频繁，请稍后再试');
+      else setError('评价提交失败，请重试');
+    }
+  };
+
+  return (
+    <form className="csat-card" onSubmit={handleSubmit} aria-label="服务满意度评价">
+      <div className="csat-head">
+        <strong>服务已结束，为本次接待打个分吧</strong>
+      </div>
+      <div className="csat-stars-row">
+        <div className="csat-stars" role="radiogroup" aria-label="满意度星级" onMouseLeave={() => setHovered(null)}>
+          {CSAT_SCORES.map((n, index) => {
+            const active = displayScore !== null && n <= displayScore;
+            return (
+              <button
+                key={n}
+                ref={(el) => { starRefs.current[index] = el; }}
+                type="button"
+                role="radio"
+                aria-checked={selected === n}
+                aria-label={`${n} 星：${CSAT_LABELS[n]}`}
+                tabIndex={selected === n || (selected === null && n === 5) ? 0 : -1}
+                className={`csat-star${active ? ' on' : ''}`}
+                disabled={submitting}
+                onMouseEnter={() => setHovered(n)}
+                onClick={() => { setSelected(n); setError(''); }}
+                onKeyDown={(e) => onStarKeyDown(index, e)}
+              >
+                <StarIcon filled={active} />
+              </button>
+            );
+          })}
+        </div>
+        {displayScore !== null && (
+          <span className="csat-label picked">
+            {`${displayScore} 分 · ${CSAT_LABELS[displayScore]}`}
+          </span>
+        )}
+      </div>
+      {selected !== null && (
+        <div className="csat-extra">
+          <textarea
+            className="csat-textarea"
+            rows={2}
+            maxLength={LIMITS.MAX_CSAT_COMMENT_LENGTH}
+            aria-label="评价补充说明"
+            placeholder="补充体验或建议（选填）"
+            value={comment}
+            disabled={submitting}
+            onChange={(e) => setComment(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void handleSubmit(e);
+              }
+            }}
+          />
+          {error && <p className="csat-error" role="alert">{error}</p>}
+          <div className="csat-foot">
+            <span className="csat-count">
+              {comment.length > 0 ? `${comment.length}/${LIMITS.MAX_CSAT_COMMENT_LENGTH}` : ''}
+            </span>
+            <button type="submit" className="csat-submit" disabled={submitting}>
+              {submitting ? '提交中…' : '提交评价'}
+            </button>
+          </div>
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -204,6 +347,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     sending,
     atBottom,
     keyInvalid,
+    sessionId,
     listEl,
     scrollToBottom,
     resetAtBottom,
@@ -213,6 +357,9 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
     decideAction,
     decidingId,
     sessionClosed,
+    csat,
+    submittingCsat,
+    submitCsat,
     humanAssigned,
     waitingHuman,
     saveWarning,
@@ -238,11 +385,13 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
       ? '正在同步消息'
       : connection === 'idle'
         ? (messages.length && !sending ? '实时连接已断开' : '')
-        : humanAssigned
-        ? '人工客服接待中'
-        : waitingHuman
-          ? '等待客服接入，可继续留言'
-          : '消息已同步';
+        : sessionClosed
+          ? '会话已结束'
+          : humanAssigned
+            ? '人工客服接待中'
+            : waitingHuman
+              ? '等待客服接入，可继续留言'
+              : '消息已同步';
 
   const handleDecide = useCallback(async (id: string, decision: 'confirm' | 'cancel') => {
     if (decidingId !== null) return;
@@ -279,6 +428,10 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
       setUnread(inboundCount - seenInboundRef.current);
     }
   }, [inboundCount, open, connection]);
+
+  useEffect(() => {
+    if (open && sessionClosed && atBottom) scrollToBottom();
+  }, [open, sessionClosed, atBottom, scrollToBottom]);
 
   const addFiles = useCallback(
     async (files: File[]) => {
@@ -397,8 +550,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                 </span>
                 <span className="title-text">
                   <span className="title-name">{displayTitle}</span>
-                  {connectionText && <span className={`sub ${keyInvalid ? 'unavailable' : connection === 'synced' ? 'ok' : connection === 'syncing' ? 'busy' : ''}`} role="status">
-                    {connection !== 'idle' && !keyInvalid && <span className="dot" aria-hidden="true" />}
+                  {connectionText && <span className={`sub ${keyInvalid ? 'unavailable' : connection === 'syncing' ? 'busy' : ''}`} role="status">
                     {connectionText}
                   </span>}
                 </span>
@@ -463,7 +615,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                                 aria-label={`查看原图 ${a.name}`}
                                 onClick={(event) => { if (previewImage(a.dataUrl, a.name)) event.preventDefault(); }}
                               >
-                                <img src={a.dataUrl} alt={a.name} />
+                                <img src={a.dataUrl} alt={a.name} width={140} height={104} loading="lazy" />
                               </a>
                             ))}
                           </div>
@@ -497,9 +649,14 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                     </div>
                   </div>
                 ))}
+                {sessionClosed && !keyInvalid && (
+                  <CsatCard key={sessionId} csat={csat} submitting={submittingCsat} onSubmit={submitCsat} />
+                )}
               </div>
               {!atBottom && (
-                <button className="to-bottom" onClick={scrollToBottom} aria-label="回到底部">↓</button>
+                <button type="button" className="to-bottom" onClick={scrollToBottom} aria-label="回到底部">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                </button>
               )}
             </div>
 
@@ -507,7 +664,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
               <div className="previews">
                 {pending.map((p, i) => (
                   <div key={p.id} className="thumb">
-                    <img src={p.dataUrl} alt={p.name} />
+                    <img src={p.dataUrl} alt={p.name} width={52} height={52} />
                     <button onClick={() => removePending(i)}>×</button>
                   </div>
                 ))}
