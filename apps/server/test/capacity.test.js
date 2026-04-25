@@ -73,7 +73,10 @@ test('持久化超过 200 个会话和工单，重载后仍保留归属、队列
   assert.equal(reply.messages[0].attachments[0].name, '截图.png');
   assert.equal(ticket.status, 'processing');
   assert.deepEqual((await store.getConversation(id)).map(m => m.content), ['原消息', '未读提示', '继续跟进']);
-  const closed = await sessionApi.resolveSession(id, { resolution: '已回复' }, owner);
+  await assert.rejects(sessionApi.resolveSession(id, { expectedLastMessageId: summary.lastMessageId }, owner), { status: 409 });
+  assert.equal(ticket.status, 'processing');
+  assert.notEqual(sessions.get(id).status, 'closed');
+  const closed = await sessionApi.resolveSession(id, { resolution: '已回复', expectedLastMessageId: reply.messages.at(-1).id }, owner);
   assert.equal(closed.tickets[0].id, ticket.id);
   assert.equal((await store.getTicket(ticket.id)).status, 'resolved');
 });

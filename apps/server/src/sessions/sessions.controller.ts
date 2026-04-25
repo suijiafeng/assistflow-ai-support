@@ -151,6 +151,10 @@ export class SessionsController {
         metrics: this.metrics.buildMetrics(),
       };
     }
+    if (body?.expectedLastMessageId !== undefined &&
+        body.expectedLastMessageId !== (this.sessions.getMessages(sessionId).at(-1)?.id ?? null)) {
+      throw new ConflictException({ error: '会话有新消息，请查看后重新确认' });
+    }
     const receipt = createWriteReceipt();
     const resolvedTickets = this.workflow.resolveSessionTickets(sessionId, resolution, receipt);
     const updatedSession: Session = {
