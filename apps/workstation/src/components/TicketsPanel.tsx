@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Ticket } from '@assistflow/shared';
-import { fmtTime, intentText, requestJson, saveNotice, type SaveReceipt, type AgentIdentity } from '../api.js';
+import type { SessionSummary, Ticket } from '@assistflow/shared';
+import { ApiError, fmtTime, intentText, requestJson, saveNotice, type SaveReceipt, type AgentIdentity } from '../api.js';
 import { showToast } from '../ui/feedback.js';
 import Icon from '../ui/Icon.js';
 import EmptyState from '../ui/EmptyState.js';
@@ -19,16 +19,19 @@ function fmtDate(iso?: string): string {
 
 interface TicketsPanelProps {
   agent: AgentIdentity;
+  sessions: SessionSummary[];
   onOpenSession: (sessionId: string) => void;
 }
 
-export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps) {
+export default function TicketsPanel({ agent, sessions, onOpenSession }: TicketsPanelProps) {
   const isAdmin = agent.role === 'admin';
   const [tickets, setTickets] = useState<Ticket[]>([]);
   const [filter, setFilter] = useState<'all' | 'open' | 'processing' | 'resolved'>('all');
   const [scope, setScope] = useState<'all' | 'mine'>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const bySession = useMemo(() => new Map(sessions.map(s => [s.sessionId, s])), [sessions]);
+  const [review, setReview] = useState<{ ticketId: string; lastMessageId: string | null } | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -46,7 +49,7 @@ export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps
 
   useEffect(() => { load(); }, [load]);
 
-  const patch = useCallback(async (ticket: Ticket, body: { status?: string; priority?: string }) => {
+  const patch = useCallback(async (ticket: Ticket, body: { status?: string; priority?: string; expectedLastMessageId?: string | null }) => {
     try {
       const data = await requestJson<{ ticket: Ticket } & SaveReceipt>(`/api/tickets/${encodeURIComponent(ticket.id)}`, {
         method: 'PATCH',
@@ -56,10 +59,16 @@ export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps
       const warning = saveNotice(data);
       if (warning) showToast(warning, 'warning', 8000);
       setTickets((list) => list.map((t) => (t.id === data.ticket.id ? data.ticket : t)));
-    } catch {
+    } catch (error) {
+      if (body.status === 'resolved' && error instanceof ApiError && error.status === 409) {
+        showToast('会话或工单已更新，请重新核对', 'warning');
+        onOpenSession(ticket.sessionId);
+        return;
+      }
       showToast('未确认处理结果，请刷新工单列表核对', 'error');
+      void load();
     }
-  }, []);
+  }, [load, onOpenSession]);
 
   const addNote = useCallback(async (ticket: Ticket, text: string) => {
     const data = await requestJson<{ ticket: Ticket } & SaveReceipt>(`/api/tickets/${encodeURIComponent(ticket.id)}/notes`, {
@@ -143,8 +152,13 @@ export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps
               </tr>
             </thead>
             <tbody>
-              {visible.map((t) => (
-                <tr key={t.id}>
+              {visible.map((t) => {
+                const session = bySession.get(t.sessionId);
+                const lastMessageId = session?.lastMessageId ?? null;
+                const reviewing = review?.ticketId === t.id && t.status !== 'resolved' && canOperate(t);
+                const changed = reviewing && review.lastMessageId !== lastMessageId;
+                const needsView = changed || (lastMessageId && !session?.lastMessage.trim());
+                return <tr key={t.id}>
                   <td className="mono"><button className="link-btn" onClick={() => setDetailId(t.id)}>{t.id}</button></td>
                   <td><span className={`tag tag-${STATUS_TAG[t.status]}`}>{STATUS_TEXT[t.status]}</span></td>
                   <td>
@@ -159,21 +173,34 @@ export default function TicketsPanel({ agent, onOpenSession }: TicketsPanelProps
                       {t.priority === 'high' ? '急' : '普通'}
                     </button>
                   </td>
-                  <td className="reason">{t.reason}</td>
+                  <td className="reason">{!reviewing ? t.reason : (
+                    <span role="status">{changed ? '会话有新消息，请先查看。'
+                      : needsView ? '请先打开会话查看消息内容。'
+                      : session?.lastMessage ? `确认解决此事项？会话摘要：${session.lastMessage}` : '确认解决此事项？'}</span>
+                  )}</td>
                   {isAdmin && <td>{t.ownerAgentName || <span className="muted">未认领</span>}</td>}
                   <td>{t.notes?.length ? <span className="note-count"><Icon name="message-circle" size={12} style={{ marginRight: 3, verticalAlign: 'text-bottom' }} />{t.notes.length}</span> : <span className="muted">—</span>}</td>
                   <td className="mono">{fmtDate(t.updatedAt)}</td>
                   <td className="ops-cell">
-                    <RowActions
+                    {reviewing ? (
+                      <div className="row-actions">
+                        <button type="button" className="ghost-btn" onClick={() => setReview(null)}>取消</button>
+                        <button type="button" className="ghost-btn row-primary" onClick={() => {
+                          setReview(null);
+                          if (needsView) onOpenSession(t.sessionId);
+                          else void patch(t, { status: 'resolved', expectedLastMessageId: review.lastMessageId });
+                        }}>{needsView ? '查看会话' : '确认解决'}</button>
+                      </div>
+                    ) : <RowActions
                       ticket={t}
                       canOperate={canOperate(t)}
                       onDetail={() => setDetailId(t.id)}
-                      onPatch={(body) => patch(t, body)}
+                      onPatch={(body) => body.status === 'resolved' ? setReview({ ticketId: t.id, lastMessageId }) : void patch(t, body)}
                       onOpenSession={() => onOpenSession(t.sessionId)}
-                    />
+                    />}
                   </td>
-                </tr>
-              ))}
+                </tr>;
+              })}
             </tbody>
           </table>
         </div>

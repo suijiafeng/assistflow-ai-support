@@ -218,7 +218,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
             <MessageList key={sessionId} messages={messages} customerName={shortName} status={status} currentAgentId={agent.id} />
           )}
           <AgentAudit key={sessionId} sessionId={sessionId} tick={messages.length} />
-          <Composer sessionId={sessionId} agent={agent} onSent={applyServer} sendLabel={sendLabel} readOnly={connection === 'revoked'} />
+          <Composer sessionId={sessionId} agent={agent} messages={messages} onReload={reload} onSent={applyServer} sendLabel={sendLabel} readOnly={connection === 'revoked'} />
         </div>
         {detailVisible && (
           <>
@@ -228,7 +228,8 @@ export default function ChatPanel({ session, lostSession, onDismissLost, agent }
               session={session}
               visibleMessageId={messages.at(-1)?.id ?? null}
               onClose={hideDetail}
-              canResolve={canResolve && !closed && connection !== 'revoked'}
+              onReload={reload}
+              canResolve={canResolve && !closed && status === 'ready' && connection !== 'revoked'}
               docked={docked}
             />
           </>

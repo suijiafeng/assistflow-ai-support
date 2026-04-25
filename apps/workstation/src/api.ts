@@ -8,7 +8,8 @@ export const SSE_BASE = import.meta.env.VITE_SSE_BASE || API;
 
 export { fmtTime };
 
-export const newId = () => crypto.randomUUID();
+export const newId = () => crypto.randomUUID?.() ??
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
 
 /** UI 用消息：在服务端 actor/role 基础上统一补出 from 区分左右 */
 export type UiMessage = Message & { from: string };

@@ -57,6 +57,53 @@ export function clearDraft(agentId: string, sessionId: string): void {
   textListeners.forEach((listener) => listener());
 }
 
+// 回执可能早于 POST 返回，也可能只从重连后的历史中读到。图片仅记编号。
+interface ReplyRequest {
+  clientMessageId: string;
+  text: string;
+  imageIds: string[];
+}
+
+const requests = new Map<string, ReplyRequest>();
+
+export function pendingReply(agentId: string, sessionId: string): ReplyRequest | undefined {
+  const key = keyOf(agentId, sessionId);
+  if (requests.has(key)) return requests.get(key);
+  try {
+    const pending = JSON.parse(storage()?.getItem(key + '.request') ?? 'null');
+    if (pending && typeof pending.clientMessageId === 'string' && typeof pending.text === 'string' && Array.isArray(pending.imageIds)) {
+      return pending;
+    }
+  } catch {}
+}
+
+export function beginReply(agentId: string, sessionId: string, text: string, attachments: PendingAttachment[], newId: () => string) {
+  const previous = pendingReply(agentId, sessionId);
+  const imageIds = attachments.map(a => a.id);
+  if (previous?.text.trim() === text.trim() && previous.imageIds.length === imageIds.length &&
+      previous.imageIds.every((id, index) => imageIds[index] === id)) return previous.clientMessageId;
+
+  const key = keyOf(agentId, sessionId);
+  const request = { clientMessageId: newId(), text, imageIds };
+  requests.set(key, request);
+  try { storage()?.setItem(key + '.request', JSON.stringify(request)); } catch {}
+  return request.clientMessageId;
+}
+
+export function confirmReply(agentId: string, sessionId: string, clientMessageId: string): void {
+  const pending = pendingReply(agentId, sessionId);
+  if (!pending || pending.clientMessageId !== clientMessageId) return;
+  const key = keyOf(agentId, sessionId);
+  requests.delete(key);
+  try { storage()?.removeItem(key + '.request'); } catch {}
+  if (loadDraft(agentId, sessionId).trim() === pending.text.trim()) clearDraft(agentId, sessionId);
+  if (pending.imageIds.length) {
+    updateAttachmentDraft(agentId, sessionId, draft => ({
+      ...draft, attachments: draft.attachments.filter(a => !pending.imageIds.includes(a.id)),
+    }));
+  }
+}
+
 interface AttachmentDraft {
   attachments: PendingAttachment[];
   sending: boolean;

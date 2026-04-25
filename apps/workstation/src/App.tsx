@@ -309,7 +309,7 @@ function Workstation({ agent, onLogout }: { agent: AgentIdentity; onLogout: () =
         {view === 'system' && (
           <div className="admin-layout">
             {systemSubView === 'ops' && (
-              <OperationsPanel agent={agent} onOpenSession={(id) => { setView('sessions'); handleSelect(id); }} />
+              <OperationsPanel agent={agent} sessions={sessions} onOpenSession={(id) => { setView('sessions'); handleSelect(id); }} />
             )}
             {systemSubView === 'tenants' && agent.role === 'admin' && <TenantsPanel />}
             {systemSubView === 'models' && agent.role === 'admin' && <ModelsPanel />}

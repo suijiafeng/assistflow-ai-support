@@ -74,7 +74,9 @@ function createComposer(overrides = {}) {
   class ApiError extends Error {
     constructor(message, status) { super(message); this.status = status; }
   }
+  let nextId = 0;
   const api = {
+    newId: () => 'reply-' + ++nextId,
     ApiError, MAX_ATTACHMENTS: 4, MAX_IMAGE_BYTES: 750 * 1024,
     normalizeMessages: (messages) => messages,
     requestJson(url, options) {
@@ -155,6 +157,7 @@ function createComposer(overrides = {}) {
       props = { ...props, sessionId, agent: { id: agentId, name: '客服' }, onSent: (messages) => callbacks.push({ session: sessionId, messages }) };
       dirty = true; flush();
     },
+    receive(messages) { props = { ...props, messages }; dirty = true; flush(); },
     send() { const pending = sendButton().props.onClick(); flush(); return pending; },
     pick(file) { find((node) => node.type === 'input' && node.props.type === 'file').props.onChange({ target: { files: [file], value: file.name } }); flush(); },
     paste(file) { textarea().props.onPaste({ clipboardData: { items: [{ type: file.type, getAsFile: () => file }] }, preventDefault() {} }); flush(); },
@@ -368,6 +371,48 @@ test('发送期间继续编辑的文字和新附件不被成功响应删除', as
   assert.equal(app.draft('A'), '下一条草稿');
   assert.deepEqual(app.attachments(), ['next-image']);
   assert.equal(app.busy(), false);
+});
+
+test('实时推送已确认发送时，丢失回执不应提示重发或保留原文', async () => {
+  const app = createComposer();
+  app.changeText('已处理');
+  app.pick(imageFile('receipt')); await app.completeRead(0);
+  const sending = app.send();
+  const { clientMessageId } = app.requests[0].body;
+  assert.ok(clientMessageId);
+  app.receive([{ actor: 'agent', agentId: 'agent-1', clientMessageId }]);
+  app.requests[0].reject(new Error('response lost'));
+  await sending; app.flush();
+  assert.equal(app.text(), '');
+  assert.deepEqual(app.attachments(), []);
+  assert.equal(app.toasts.length, 0);
+  await app.send();
+  assert.equal(app.requests.length, 1);
+});
+
+test('未确认发送时沿用原编号，历史回读只清除同一客服同一编号的草稿', async () => {
+  const app = createComposer();
+  app.changeText('帮您核对');
+  const send = app.send();
+  const { clientMessageId } = app.requests[0].body;
+  app.requests[0].reject(new Error('offline'));
+  await send; app.flush();
+  assert.match(app.toasts[0][0], /未确认/);
+  app.switchTo('B'); app.switchTo('A');
+  const retry = app.send();
+  assert.ok(clientMessageId);
+  assert.equal(app.requests[1].body.clientMessageId, clientMessageId);
+  app.requests[1].reject(new Error('offline'));
+  await retry; app.flush();
+  app.receive([{ actor: 'agent', agentId: 'agent-2', clientMessageId }]);
+  assert.equal(app.text(), '帮您核对');
+  app.receive([{ actor: 'agent', agentId: 'agent-1', clientMessageId }]);
+  assert.equal(app.text(), '');
+  app.changeText('帮您核对');
+  const next = app.send();
+  assert.notEqual(app.requests[2].body.clientMessageId, clientMessageId);
+  app.requests[2].resolve({ messages: [] });
+  await next;
 });
 
 test('当前会话 409 保留文字与附件并允许重试，旧会话失败不干扰新会话', async () => {

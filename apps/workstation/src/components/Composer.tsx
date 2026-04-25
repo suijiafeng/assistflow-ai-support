@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Message } from '@assistflow/shared';
 import {
-  ApiError, requestJson, fileToDataUrl, normalizeMessages, MAX_ATTACHMENTS, MAX_IMAGE_BYTES,
+  ApiError, newId, requestJson, fileToDataUrl, normalizeMessages, MAX_ATTACHMENTS, MAX_IMAGE_BYTES,
   type AgentIdentity, type PendingAttachment, type UiMessage,
 } from '../api.js';
 import { showToast } from '../ui/feedback.js';
 import {
-  clearDraft, getAttachmentDraft, loadDraft, saveDraft, subscribeToDrafts, subscribeToAttachmentDrafts, updateAttachmentDraft,
+  beginReply, confirmReply, pendingReply, getAttachmentDraft, loadDraft, saveDraft, subscribeToDrafts, subscribeToAttachmentDrafts, updateAttachmentDraft,
 } from '../ui/drafts.js';
 import Icon from '../ui/Icon.js';
 import EmojiPicker from './EmojiPicker.js';
@@ -77,9 +77,11 @@ interface ComposerProps {
   sendLabel: string;
   readOnly?: boolean;
   onSent?: (messages: UiMessage[]) => void;
+  messages?: UiMessage[];
+  onReload?: () => Promise<void>;
 }
 
-export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly }: ComposerProps) {
+export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly, messages, onReload }: ComposerProps) {
   const reply = useSyncExternalStore(subscribeToDrafts, () => sessionId ? loadDraft(agent.id, sessionId) : '');
   const setReply = useCallback((value: string | ((text: string) => string)) => {
     if (sessionId) saveDraft(agent.id, sessionId, typeof value === 'string' ? value : value(loadDraft(agent.id, sessionId)));
@@ -121,6 +123,14 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
       cancelAnimationFrame(frame);
     };
   }, [sessionId, agent.id]);
+
+  useLayoutEffect(() => {
+    if (!sessionId || !messages?.length) return;
+    const request = pendingReply(agent.id, sessionId);
+    if (request && messages.some(m => m.actor === 'agent' && m.agentId === agent.id && m.clientMessageId === request.clientMessageId)) {
+      confirmReply(agent.id, sessionId, request.clientMessageId);
+    }
+  }, [agent.id, sessionId, messages]);
 
   const addFiles = useCallback(async (files: Iterable<File>) => {
     const currentGeneration = generation.current;
@@ -186,24 +196,21 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
   const send = useCallback(async () => {
     if (!sessionId || readOnly || reads > 0) return;
     const currentGeneration = generation.current;
-    const sentDraft = reply;
     const content = reply.trim();
     const { attachments, sending } = getAttachmentDraft(agent.id, sessionId);
     if (sending || (!content && !attachments.length)) return;
+    const clientMessageId = beginReply(agent.id, sessionId, reply, attachments, newId);
     updateAttachmentDraft(agent.id, sessionId, (draft) => ({ ...draft, sending: true }));
-    let sent = false;
     try {
       const data = await requestJson<{ messages: Message[]; saveWarning?: 'failed' | 'pending' }>(
         `/api/sessions/${encodeURIComponent(sessionId)}/messages`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content, attachments }),
+          body: JSON.stringify({ content, attachments, clientMessageId }),
         }
       );
-      sent = true;
-      // 请求成功只清理发送时的那份草稿；离开后再回来编辑的新内容仍需保留。
-      if (loadDraft(agent.id, sessionId) === sentDraft) clearDraft(agent.id, sessionId);
+      confirmReply(agent.id, sessionId, clientMessageId);
       if (generation.current !== currentGeneration) return;
       if (data.saveWarning) {
         const reason = data.saveWarning === 'failed' ? '部分记录保存失败' : '暂时无法确认会话和工单是否已保存';
@@ -212,13 +219,18 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
       onSent?.(normalizeMessages(data.messages));
       setShowEmoji(false);
     } catch (err) {
-      if (generation.current !== currentGeneration) return;
-      const conflict = err instanceof ApiError && err.status === 409;
-      const invalidImage = attachments.length && err instanceof ApiError && err.status === 400;
-      showToast(conflict ? '其他客服已接手，回复未发出，草稿已保留' : invalidImage ? '回复未发出，请移除无效图片后再发送' : '回复未发出，请重试', 'error');
+      if (generation.current !== currentGeneration || pendingReply(agent.id, sessionId)?.clientMessageId !== clientMessageId) return;
+      if (err instanceof ApiError && err.status === 409) {
+        showToast('回复冲突，草稿已保留，请核对会话和已发送记录', 'warning');
+      } else if (attachments.length && err instanceof ApiError && err.status === 400) {
+        showToast('回复未发出，请移除无效图片后再发送', 'error');
+      } else {
+        showToast('未确认发送结果，请核对会话记录，原内容可安全重试', 'warning');
+        void onReload?.();
+      }
     } finally {
       updateAttachmentDraft(agent.id, sessionId, (draft) => ({
-        attachments: sent ? draft.attachments.filter((item) => !attachments.includes(item)) : draft.attachments,
+        ...draft,
         sending: false,
       }));
       if (generation.current === currentGeneration) {
@@ -227,7 +239,7 @@ export default function Composer({ sessionId, agent, onSent, sendLabel, readOnly
         });
       }
     }
-  }, [reply, sessionId, onSent, agent.id, readOnly, reads]);
+  }, [reply, sessionId, onSent, onReload, agent.id, readOnly, reads]);
 
   const insertCanned = useCallback((text: string) => {
     setReply((r) => (r ? `${r}${r.endsWith('\n') ? '' : '\n'}${text}` : text));

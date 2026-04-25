@@ -11,13 +11,14 @@ const TICKET_STATUS: Record<string, string> = { open: '待处理', processing: '
 interface SessionDetailProps {
   session: SessionSummary;
   onClose: () => void;
+  onReload: () => Promise<void>;
   canResolve: boolean;
   visibleMessageId: string | null;
   /** 宽屏常驻在聊天区右侧（无遮罩、无底部弹出动画） */
   docked?: boolean;
 }
 
-export default function SessionDetail({ session, onClose, canResolve, visibleMessageId, docked = false }: SessionDetailProps) {
+export default function SessionDetail({ session, onClose, onReload, canResolve, visibleMessageId, docked = false }: SessionDetailProps) {
   const [confirming, setConfirming] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [failure, setFailure] = useState('');
@@ -48,6 +49,7 @@ export default function SessionDetail({ session, onClose, canResolve, visibleMes
       if (error instanceof ApiError && error.status === 409) {
         setConfirming(false);
         showToast('会话有新消息，请查看后重新确认', 'warning');
+        await onReload();
         return;
       }
       setFailure(error instanceof ApiError && error.status === 403
@@ -160,7 +162,7 @@ export default function SessionDetail({ session, onClose, canResolve, visibleMes
               {resolving ? '正在处理…' : '确认解决会话'}
             </button>
           </div>
-        </> : <button type="button" className="resolve-btn" onClick={() => setConfirming(true)}>标记解决</button>}
+        </> : <button type="button" className="resolve-btn" disabled={resolving} onClick={() => setConfirming(true)}>标记解决</button>}
       </div>}
     </aside>
   );
