@@ -208,11 +208,27 @@ export class SessionsController {
       });
     }
     const currentMessages = this.sessions.getMessages(sessionId);
+    const clientMessageId = body?.clientMessageId ?? null;
+    if (clientMessageId !== null) {
+      if (typeof clientMessageId !== 'string' || !clientMessageId.trim() || clientMessageId.length > 64) {
+        throw new BadRequestException({ error: '消息编号无效' });
+      }
+      // 归属检查后再核对回执；重试不能重新认领或打开已解决的会话。
+      const previous = currentMessages.find(m => m.actor === 'agent' && m.agentId === agent.id && m.clientMessageId === clientMessageId);
+      if (previous) {
+        if (previous.content !== content || previous.attachments.length !== attachments.length ||
+            attachments.some((item, i) => previous.attachments[i].dataUrl !== item.dataUrl || previous.attachments[i].name !== item.name)) {
+          throw new ConflictException({ error: '消息编号已用于其他内容，请核对已发送记录' });
+        }
+        return { session, messages: currentMessages.slice(-LIMITS.MAX_MESSAGES_PER_SESSION) };
+      }
+    }
     const nextMessages = this.sessions.appendMessages(
       currentMessages,
       this.sessions.createMessage({
         role: 'assistant',
         actor: 'agent',
+        clientMessageId,
         content,
         agentId: agent.id,
         agentName: agent.name,

@@ -83,8 +83,11 @@ export class TicketsController {
       throw new BadRequestException({ error: 'invalid ticket priority' });
     }
 
-    const receipt = createWriteReceipt();
     const statusChanged = nextStatus !== ticket.status;
+    if (statusChanged && nextStatus === 'resolved') {
+      this.workflow.assertLatestMessage(ticket, body?.expectedLastMessageId);
+    }
+    const receipt = createWriteReceipt();
     const updatedTicket = this.tickets.update(ticket, {
       status: nextStatus,
       priority: nextPriority,

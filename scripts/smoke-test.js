@@ -248,7 +248,8 @@ const cases = [
       return patch(`/api/tickets/${handoff.ticket.id}`, { status: 'processing' });
     },
     assert: (data) => data.ticket?.status === 'processing'
-      && data.ticket?.ownerAgentId === null
+      && data.ticket?.ownerAgentId === '9527'
+      && data.session?.assignedAgentId === data.ticket.ownerAgentId
       && data.session?.status === 'assigned'
       && Boolean(data.metrics),
   },
@@ -258,6 +259,7 @@ const cases = [
       const current = await get(`/api/sessions/${patchTicketSessionId}`);
       return patch(`/api/tickets/${current.session.ticketId}`, {
         status: 'resolved',
+        expectedLastMessageId: current.messages.at(-1)?.id ?? null,
         resolution: '冒烟测试 PATCH',
       });
     },

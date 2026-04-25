@@ -126,7 +126,7 @@ export class ChatService {
       stop();
     }
     const id = String(body?.clientMessageId || '').slice(0, 64);
-    const original = id ? result.messages.find(m => m.clientMessageId === id) : undefined;
+    const original = id ? result.messages.find(m => m.role === 'user' && m.clientMessageId === id) : undefined;
     return { ...result, ...await this.confirmWrites(receipt, original) };
   }
 
@@ -158,7 +158,7 @@ export class ChatService {
     let history = storedHistory.slice(-LIMITS.MAX_AI_HISTORY);
 
     if (clientMessageId) {
-      const dupIndex = storedHistory.findIndex((m) => m.clientMessageId === clientMessageId);
+      const dupIndex = storedHistory.findIndex((m) => m.role === 'user' && m.clientMessageId === clientMessageId);
       if (dupIndex !== -1) {
         const existingReply = storedHistory.slice(dupIndex + 1).find((m) => m.role === 'assistant');
         const session = this.sessions.get(sessionId) || this.sessions.createEmptySession(sessionId);

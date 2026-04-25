@@ -38,7 +38,7 @@ export function toVisitorAction(action: AgentActionCard): NonNullable<VisitorMes
 export function toVisitorMessage(m: Message): VisitorMessage {
   const out: VisitorMessage = {
     id: m.id,
-    clientMessageId: m.clientMessageId ?? null,
+    clientMessageId: m.actor === 'agent' ? null : m.clientMessageId ?? null,
     role: m.role,
     actor: m.actor,
     content: m.content,

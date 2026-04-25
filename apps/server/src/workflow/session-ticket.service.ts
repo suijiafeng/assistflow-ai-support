@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Session, Ticket } from '@assistflow/shared';
 import type { AuthenticatedAgent } from '../auth/auth.service.js';
 import { SessionsService } from '../sessions/sessions.service.js';
@@ -55,6 +55,13 @@ export class SessionTicketService {
 
   ensureSessionMessages(ticket: Ticket): Promise<void> {
     return this.sessions.ensureMessages(ticket.sessionId);
+  }
+
+  assertLatestMessage(ticket: Ticket, expected: unknown): void {
+    const latest = this.sessions.getMessages(ticket.sessionId).at(-1)?.id ?? null;
+    if ((expected ?? null) !== latest) {
+      throw new ConflictException({ error: '会话有新消息，请查看后重新确认' });
+    }
   }
 
   syncTicketToSession(ticket: Ticket, receipt: WriteReceipt, agent: AuthenticatedAgent, statusChanged = true): Session | null {

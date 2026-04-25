@@ -81,6 +81,47 @@ test('持久化超过 200 个会话和工单，重载后仍保留归属、队列
   assert.equal((await store.getTicket(ticket.id)).status, 'resolved');
 });
 
+test('工单结案须核对最新消息，拒绝过时或缺失的确认，不影响优先级调整', async () => {
+  const { sessions, tickets, ticketApi, sessionApi } = await boot(createStore({ driver: 'memory' }));
+  const id = 'ticket-review';
+  const ticket = tickets.create(ticketInput(id));
+  sessions.setSession({ ...sessions.createEmptySession(id), ticketId: ticket.id });
+  const first = await sessionApi.postMessage(id, { content: '请核对结果' }, owner);
+  const incoming = sessions.createMessage({ role: 'user', actor: 'customer', content: '还没到账' });
+  sessions.setConversation(id, sessions.appendMessages(first.messages, incoming));
+  for (const expectedLastMessageId of [first.messages[0].id, undefined]) {
+    await assert.rejects(ticketApi.updateTicket(ticket.id, { status: 'resolved', expectedLastMessageId }, owner), { status: 409 });
+    assert.equal(ticket.status, 'processing');
+    assert.equal(sessions.get(id).status, 'assigned');
+  }
+  await ticketApi.updateTicket(ticket.id, { priority: 'high' }, owner);
+  const done = await ticketApi.updateTicket(ticket.id, { status: 'resolved', expectedLastMessageId: incoming.id }, owner);
+  assert.equal(done.session.status, 'closed');
+});
+
+test('客服按原编号重试不重复发送或重新打开已关闭会话，重启后仍可核对', async t => {
+  const store = createStore({ driver: 'sqlite', sqlitePath: ':memory:' });
+  t.after(() => store.close());
+  await store.init();
+  const { sessions, sessionApi } = await boot(store);
+  const id = 'repeat';
+  sessions.setSession(sessions.createEmptySession(id));
+  const body = { clientMessageId: 'reply-1', content: '我来核对' };
+  const [first, second] = await Promise.all([sessionApi.postMessage(id, body, owner), sessionApi.postMessage(id, body, owner)]);
+  assert.equal(second.messages.length, 1);
+  assert.equal(second.messages[0].id, first.messages[0].id);
+  assert.equal(second.messages[0].clientMessageId, body.clientMessageId);
+  await sessionApi.resolveSession(id, { expectedLastMessageId: first.messages[0].id }, owner);
+  const next = await boot(store);
+  const repeated = await next.sessionApi.postMessage(id, body, owner);
+  assert.equal(repeated.messages.length, 1);
+  assert.equal(repeated.session.status, 'closed');
+  await assert.rejects(next.sessionApi.postMessage(id, { ...body, content: '不同内容' }, owner), { status: 409 });
+  await assert.rejects(next.sessionApi.postMessage(id, body, other), { status: 409 });
+  const newReply = await next.sessionApi.postMessage(id, { ...body, clientMessageId: 'reply-2' }, owner);
+  assert.equal(newReply.messages.length, 2);
+});
+
 test('源会话缺失的工单只对管理员开放，确实未认领的工单仍可跟进', async () => {
   const { sessions, tickets, ticketApi } = await boot(createStore({ driver: 'memory' }));
   sessions.setSession({ ...sessions.createEmptySession('old'), assignedAgentId: 'a' });
