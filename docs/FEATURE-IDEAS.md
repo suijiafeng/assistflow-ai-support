@@ -10,9 +10,9 @@
 |------|------|----------|----------|
 | **输入中提示（typing indicator）** | Papercups、Tiledesk | 访客只能看到「正在同步」，客服打字时访客无感知；客服也看不到访客在输入 | 新增 `POST /api/sessions/:id/typing`（客服）与 `/api/chat/typing`（访客，带访客令牌），通过现有 `SseService.notifySession` 推 `typing` 事件，前端 3s 无新事件自动消失。不落库 |
 | **快捷回复按 `/` 唤起** | Chatwoot canned responses | 工作台已有 20 条常用语，但要点菜单选 | Composer 里输入 `/` 弹出可搜索列表，Enter 插入；常用语增加 `shortcode` 字段 |
-| **会话标签 / 备注** | Chatwoot labels、private notes | 工单有备注，会话本身没有 | `Session` 加 `tags: string[]`、`notes`；队列支持按标签筛选；AI 诊断面板已有意图，可自动打 `pricing / hiring` 标签 |
+| **会话标签 / 备注（已落地）** | Chatwoot labels、private notes | 原先仅工单有备注 | 已在 v1.0.0 实现：支持会话标签归一化、预设标签、队列筛选、内部备注与意图自动打标 |
 | **营业时间 + 离线留言** | Chatwoot business hours | 客服不在时访客只能被 AI 兜底，没有「留下联系方式」的结构化入口 | 配置 `BUSINESS_HOURS`；非营业时段「转人工」改为弹出联系方式表单（复用 `profile` 接口），工单标记 `offline_lead` |
-| **CSAT 满意度评价** | Chatwoot CSAT | 会话关闭后无反馈 | 会话 `closed` 时向访客推一条 `system` 消息带 1-5 星按钮；新增 `POST /api/sessions/:id/csat`（访客令牌）；指标面板加平均分与差评列表 |
+| **CSAT 满意度评价（已落地）** | Chatwoot CSAT | 原先会话关闭后无反馈 | 已在 v1.0.0 实现：结案后访客提交 1-5 星评价与留言，工作台指标面板展示平均分与差评统计 |
 
 ## 二、优先级中（提升 AI 回答质量与运营闭环）
 
