@@ -30,9 +30,27 @@ export function linkParts(text: string): LinkPart[] {
   return parts;
 }
 
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|gif|webp|bmp|avif);base64,[A-Za-z0-9+/=]+$/i;
+
+/** 仅允许合法的 http/https 链接，防止渲染 javascript:/data: 等危险协议。 */
+export function isSafeHttpUrl(url?: string | null): boolean {
+  if (!url || !/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** 仅允许安全的位图 base64 Data URL，排除 SVG 等可执行内容。 */
+export function isSafeImageDataUrl(url?: string | null): boolean {
+  return typeof url === 'string' && SAFE_IMAGE_DATA_URL_RE.test(url);
+}
+
 // 浏览器会拦截顶层 data: 导航。用图片元素预览附件，拦截新窗口时保留链接的下载行为。
 export function previewImage(dataUrl: string, name: string): boolean {
-  if (!dataUrl.startsWith('data:image/')) return false;
+  if (!isSafeImageDataUrl(dataUrl)) return false;
   const preview = window.open('', '_blank');
   if (!preview) return false;
   preview.opener = null;

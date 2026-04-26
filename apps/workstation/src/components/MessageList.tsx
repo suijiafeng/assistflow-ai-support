@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { previewImage } from '@assistflow/shared';
+import { isSafeImageDataUrl, previewImage } from '@assistflow/shared';
 import { fmtTime, type UiMessage } from '../api.js';
 import { Markdown } from '../ui/markdown.js';
 import { visitorAvatar } from '../ui/visitorAvatar.js';
@@ -58,7 +58,7 @@ const MessageRow = memo(function MessageRow({ m, customerName, currentAgentId }:
           {m.content && <RichText text={m.content} markdown={m.from !== 'customer'} />}
           {m.attachments?.length > 0 && (
             <div className="imgs">
-              {m.attachments.map((a) => (
+              {m.attachments.filter((a) => isSafeImageDataUrl(a.dataUrl)).map((a) => (
                 <a
                   key={a.id}
                   className="image-link"

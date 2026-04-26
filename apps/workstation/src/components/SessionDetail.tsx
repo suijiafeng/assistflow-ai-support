@@ -4,6 +4,7 @@ import {
   LIMITS,
   PRESET_SESSION_TAGS,
   hasSessionTag,
+  isSafeHttpUrl,
   isUrgentSession,
   normalizeSessionTag,
   visitorDisplayName,
@@ -255,7 +256,18 @@ export default function SessionDetail({
               <dl>
                 {session.visitor?.ip && <div><dt>IP 地址</dt><dd className="mono">{session.visitor.ip}</dd></div>}
                 {session.visitor?.device && <div><dt>设备</dt><dd>{session.visitor.device}</dd></div>}
-                {session.visitor?.pageUrl && <div><dt>发起页面</dt><dd><a href={session.visitor.pageUrl} target="_blank" rel="noopener noreferrer">{session.visitor.pageUrl}</a></dd></div>}
+                {session.visitor?.pageUrl && (
+                  <div>
+                    <dt>发起页面</dt>
+                    <dd>
+                      {isSafeHttpUrl(session.visitor.pageUrl) ? (
+                        <a href={session.visitor.pageUrl} target="_blank" rel="noopener noreferrer">{session.visitor.pageUrl}</a>
+                      ) : (
+                        <span>{session.visitor.pageUrl}</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </details>
           )}

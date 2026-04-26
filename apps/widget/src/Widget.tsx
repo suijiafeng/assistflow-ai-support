@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CSAT_LABELS, LIMITS, fmtTime, linkParts, previewImage, type AgentActionCard, type CsatScore, type SessionCsat } from '@assistflow/shared';
+import { CSAT_LABELS, LIMITS, fmtTime, isSafeImageDataUrl, linkParts, previewImage, type AgentActionCard, type CsatScore, type SessionCsat } from '@assistflow/shared';
 import { Markdown } from './markdown.js';
 import { newId, type PendingImage } from './chatApi.js';
 import { useDraggablePanel, type ResizeDir } from './hooks/useDraggablePanel.js';
@@ -607,7 +607,7 @@ export default function Widget({ apiBase, title, siteKey, tenantId, theme }: Wid
                         )}
                         {m.attachments && m.attachments.length > 0 && (
                           <div className="imgs">
-                            {m.attachments.map((a) => (
+                            {m.attachments.filter((a) => isSafeImageDataUrl(a.dataUrl)).map((a) => (
                               <a
                                 key={a.id}
                                 className="image-link"
