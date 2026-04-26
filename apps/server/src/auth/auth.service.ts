@@ -238,7 +238,7 @@ export class AuthService implements OnModuleInit {
   }
 
   private async persistAgents(): Promise<void> {
-    await fs.writeFile(path.join(this.dataDir, 'agents.json'), JSON.stringify(this.accounts, null, 2) + '\n', 'utf8');
+    await fs.writeFile(path.join(this.dataDir, 'agents.json'), JSON.stringify(this.accounts, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   }
 
   /** 是否还有除 targetId 之外的启用 admin（删账号/降级/停用前的护栏）。 */

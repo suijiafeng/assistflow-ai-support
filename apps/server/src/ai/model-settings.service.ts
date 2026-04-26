@@ -283,7 +283,7 @@ export class ModelSettingsService implements OnModuleInit, OnModuleDestroy {
 
   private async persist(): Promise<void> {
     await fs.mkdir(this.dataDir, { recursive: true });
-    await fs.writeFile(this.filePath, JSON.stringify(this.settings, null, 2) + '\n', 'utf8');
+    await fs.writeFile(this.filePath, JSON.stringify(this.settings, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
   }
 
   // ---------- 读 ----------

@@ -65,6 +65,8 @@ export function verifyVisitorToken(
   if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) return false;
 
   try {
+    const hdr = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+    if (hdr?.alg !== 'HS256' || hdr?.typ !== 'JWT') return false;
     const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as VisitorClaims;
     if (claims.kind !== KIND) return false; // 客服 token / SSE 票据不能冒充访客令牌
     if (typeof claims.exp !== 'number' || claims.exp <= Math.floor(Date.now() / 1000)) return false;

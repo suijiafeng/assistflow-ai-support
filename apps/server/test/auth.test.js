@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { signToken, verifyToken, hashPassword, verifyPassword, signSseTicket, verifySseTicket } from '../dist/auth/jwt.js';
 import { signVisitorToken } from '../dist/auth/visitor-token.js';
 
@@ -44,4 +45,11 @@ test('访客令牌与 SSE 票据不能当客服登录 token 用（kind 隔离）
   const agent = signToken({ sub: '9527', name: '客服9527', role: 'agent' }, SECRET);
   assert.equal(verifySseTicket(agent, SECRET), null);
   assert.equal(verifySseTicket(visitor, SECRET), null);
+});
+
+test('拒绝非 HS256 JWT 头的令牌（即使签名密钥一致）', () => {
+  const hdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ sub: '9527', name: '客服9527', role: 'admin', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+  const sig = createHmac('sha256', SECRET).update(`${hdr}.${body}`).digest('base64url');
+  assert.equal(verifyToken(`${hdr}.${body}.${sig}`, SECRET), null);
 });

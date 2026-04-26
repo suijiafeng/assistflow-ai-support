@@ -1,6 +1,7 @@
 // 访客会话凭证测试：绑定 sessionId、不可跨会话复用、与客服 token 不可互换。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { signVisitorToken, verifyVisitorToken } from '../dist/auth/visitor-token.js';
 import { signToken, signSseTicket } from '../dist/auth/jwt.js';
 
@@ -53,4 +54,11 @@ test('签名长度不同也不会让 timingSafeEqual 抛异常', () => {
   // timingSafeEqual 在两侧长度不等时会 throw，实现里必须先比长度
   assert.doesNotThrow(() => verifyVisitorToken('a.b.short', SID, SECRET));
   assert.equal(verifyVisitorToken('a.b.short', SID, SECRET), false);
+});
+
+test('拒绝非 HS256 JWT 头的访客令牌', () => {
+  const hdr = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url');
+  const body = Buffer.from(JSON.stringify({ sub: SID, kind: 'visitor', exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url');
+  const sig = createHmac('sha256', SECRET).update(`${hdr}.${body}`).digest('base64url');
+  assert.equal(verifyVisitorToken(`${hdr}.${body}.${sig}`, SID, SECRET), false);
 });

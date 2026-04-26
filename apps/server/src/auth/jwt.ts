@@ -67,6 +67,8 @@ function verifyWithKind(token: string, secret: string, expectedKind: string | un
   if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) return null;
 
   try {
+    const hdr = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'));
+    if (hdr?.alg !== 'HS256' || hdr?.typ !== 'JWT') return null;
     const claims = JSON.parse(Buffer.from(body, 'base64url').toString('utf8'));
     if (typeof claims.sub !== 'string' || typeof claims.exp !== 'number') return null;
     if (claims.exp <= Math.floor(Date.now() / 1000)) return null;

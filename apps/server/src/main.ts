@@ -14,9 +14,19 @@ async function bootstrap() {
     bodyParser: false,
   });
 
+  app.disable('x-powered-by');
   app.set('trust proxy', appConfig.trustProxy);
   app.useGlobalInterceptors(new ResponseInterceptor());
   app.useGlobalFilters(new HttpExceptionFilter());
+
+  app.use((req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (req.path.startsWith('/api') || req.path.startsWith('/workstation')) {
+      res.setHeader('X-Frame-Options', 'DENY');
+    }
+    next();
+  });
 
   const corsOrigins = (process.env.CORS_ORIGINS || '')
     .split(',')
