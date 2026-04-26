@@ -128,14 +128,25 @@ export default function ChatPanel({ session, lostSession, onDismissLost, onSessi
   // 只有真正带遮罩的移动端抽屉进入 history，平板/桌面的详情栏直接开关。
   const [showDetail, setShowDetail] = useState(false);
   const closeDetail = useHistoryBack(showDetail && detailOverlay, () => setShowDetail(false));
-  // 停靠模式（宽屏）：默认展开，收起/展开不进 history
-  const [dockOpen, setDockOpen] = useState(true);
+  // 停靠模式（宽屏）：默认收起详情栏，聊天区优先（1280px 下避免三栏挤压正文阅读宽度）
+  const [dockOpen, setDockOpen] = useState(false);
   const detailVisible = docked ? dockOpen : showDetail;
   const hideDetail = () => {
     if (docked) setDockOpen(false);
     else if (detailOverlay) closeDetail();
     else setShowDetail(false);
   };
+  useEffect(() => {
+    if (docked || !showDetail) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (detailOverlay) closeDetail();
+        else setShowDetail(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [docked, showDetail, detailOverlay, closeDetail]);
   const toggleDetail = () => {
     if (docked) setDockOpen((v) => !v);
     else if (showDetail) hideDetail();
@@ -180,13 +191,9 @@ export default function ChatPanel({ session, lostSession, onDismissLost, onSessi
     <main className="chat">
       <div className="chat-head">
         <div className="chat-head-main">
-          <button
-            className="chat-head-name"
-            title={`${session.displayName}（${detailVisible ? '收起详情' : '查看会话详情'}）`}
-            onClick={toggleDetail}
-          >
+          <span className="chat-head-name" title={session.displayName}>
             {shortName}
-          </button>
+          </span>
           <span className="chat-head-sub">
             <span className={`conn conn-${connection}`}>{CONNECTION_LABEL[connection] || connection}</span>
             {host && <span className="chat-head-from">来自 {host}</span>}
@@ -202,6 +209,7 @@ export default function ChatPanel({ session, lostSession, onDismissLost, onSessi
             onClick={toggleDetail}
           >
             <Icon name="panel-right" size={16} />
+            <span>详情</span>
           </button>
         </div>
       </div>

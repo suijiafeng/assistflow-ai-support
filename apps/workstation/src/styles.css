@@ -209,15 +209,14 @@ button { font-family: inherit; }
 .chat { flex: 1; display: flex; flex-direction: column; position: relative; min-width: 0; }
 .chat-head { min-height: 60px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; color: var(--ink); gap: 16px; background: var(--surface); }
 .chat-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.chat-head-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: none; padding: 0; font: inherit; font-size: 16px; font-weight: 600; color: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: transparent; transition: text-decoration-color .15s; }
-.chat-head-name:hover { text-decoration-color: currentColor; }
+.chat-head-name { align-self: flex-start; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; color: inherit; }
 .chat-head-sub { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--ink-3); min-width: 0; }
 .chat-head-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head-sub .conn { font-size: 12px; }
 .chat-head-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .status-pill { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); font-size: 14px; }
 .status-pill--warn { padding: 4px 8px; border-radius: 6px; color: var(--st-attention-fg); background: var(--st-attention-bg); }
-.head-icon-btn { width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-3); cursor: pointer; transition: background .12s, color .12s, border-color .12s; }
+.head-icon-btn { height: 32px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink-3); cursor: pointer; font-size: 13px; transition: background .12s, color .12s, border-color .12s; }
 .head-icon-btn:hover { color: var(--ink); border-color: #d0d3d7; }
 .head-icon-btn.active { background: var(--accent-soft); border-color: transparent; color: var(--accent-hover); }
 .list-wrap { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -876,8 +875,24 @@ body.is-col-resizing, body.is-col-resizing * { cursor: col-resize !important; us
 .canned-group-label { color: #989a9e; font-size: 12px; font-weight: 600; padding: 4px 10px 2px; }
 
 @media (min-width: 641px) and (max-width: 900px) {
-  /* 侧边详情面板在 641-900px 直接隐藏；≤640px 由下面的规则改为底部浮层 */
-  .detail-pane {position: fixed;height: auto;right: 0;}
+  /* 641–900px 详情栏改为与移动端一致的底部抽屉，避免不定高度浮层遮挡聊天区 */
+  .detail-pane {
+    display: flex;
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    width: 100%; height: 61.8dvh;
+    flex-direction: column;
+    border-radius: 16px 16px 0 0;
+    border-left: none;
+    box-shadow: 0 -8px 40px rgba(20,24,29,.2);
+  }
+  .detail-overlay {
+    display: block;
+    position: fixed; inset: 0; z-index: 59;
+    background: rgba(20,24,29,.4);
+    backdrop-filter: blur(3px);
+    -webkit-backdrop-filter: blur(3px);
+    animation: afw-fade .18s;
+  }
   .view-tabs button { padding: 6px 10px; font-size: 14px; }
 }
 
