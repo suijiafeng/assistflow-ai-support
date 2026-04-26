@@ -45,13 +45,25 @@ export function normalizeProfile(value: any = {}): Profile {
   };
 }
 
+function normalizePageUrl(raw: unknown): string | null {
+  const value = String(raw || '').trim().slice(0, 500);
+  if (!value) return null;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeVisitor(value: any = {}): VisitorInfo | null {
   const code = String(value?.code || '').trim().slice(0, 20);
   if (!code) return null;
   return {
     code,
     createdAt: value?.createdAt || null,
-    pageUrl: String(value?.pageUrl || '').trim().slice(0, 500) || null,
+    pageUrl: normalizePageUrl(value?.pageUrl),
   };
 }
 
