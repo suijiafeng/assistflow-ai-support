@@ -177,6 +177,22 @@ export function keySourceOf(entry: ModelEntry): 'custom' | 'env' | 'optional' | 
   return isProviderKeyConfigured(entry.provider) ? 'env' : 'none';
 }
 
+function isBlockedMetadataHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (
+    host === '100.100.100.200' ||
+    host === 'metadata.google.internal' ||
+    host === 'metadata.goog' ||
+    host === 'metadata.azure.internal' ||
+    host === 'fd00:ec2::254'
+  ) {
+    return true;
+  }
+  if (/^169\.254\./.test(host)) return true;
+  if (/^fe80:/i.test(host)) return true;
+  return false;
+}
+
 /** 脱敏展示：只露末 4 位 */
 export function maskKey(key: string): string | null {
   if (!key) return null;
@@ -391,6 +407,9 @@ export class ModelSettingsService implements OnModuleInit, OnModuleDestroy {
         }
         if (parsed.username || parsed.password) {
           throw new ModelSettingsError('接口地址不能包含用户名或密码');
+        }
+        if (isBlockedMetadataHost(parsed.hostname)) {
+          throw new ModelSettingsError('接口地址不允许指向云元数据或链路本地地址');
         }
       }
       target.baseUrl = u;

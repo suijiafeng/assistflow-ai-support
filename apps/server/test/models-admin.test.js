@@ -320,3 +320,22 @@ test('租户指定模型没有可用 Key 时回退默认模型', async () => {
     Object.assign(process.env, saved);
   }
 });
+
+test('自定义模型地址拦截云元数据与链路本地 SSRF 目标', async () => {
+  const { svc, dir } = await makeService(null);
+  try {
+    for (const bad of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://metadata.google.internal/v1',
+      'http://100.100.100.200/latest/meta-data',
+      'http://[fe80::1]/v1',
+    ]) {
+      await assert.rejects(
+        () => svc.createModel({ provider: 'custom', baseUrl: bad, model: 'm', apiKey: 'sk-test' }),
+        /云元数据|链路本地/,
+      );
+    }
+  } finally {
+    await teardown(svc, dir);
+  }
+});

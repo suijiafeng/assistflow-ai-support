@@ -139,6 +139,14 @@ function shouldUseSsl(connectionString: string): boolean {
   return true;
 }
 
+function resolveSslConfig(connectionString: string): false | { rejectUnauthorized: boolean } {
+  if (!shouldUseSsl(connectionString)) return false;
+  const insecure =
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === 'false' ||
+    /\bsslmode=no-verify\b/i.test(connectionString);
+  return { rejectUnauthorized: !insecure };
+}
+
 export type StoreDriver = 'sqlite' | 'postgres' | 'memory';
 
 export interface CreateStoreOptions {
@@ -163,7 +171,7 @@ const DRIVERS: Record<StoreDriver, (opt: CreateStoreOptions) => Store> = {
     const pool = new Pool({
       connectionString: cs,
       connectionTimeoutMillis: 10000,
-      ssl: shouldUseSsl(cs) ? { rejectUnauthorized: false } : false,
+      ssl: resolveSslConfig(cs),
       max: 4,
     });
     return createPgStore(pool, true);
